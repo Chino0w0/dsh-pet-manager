@@ -106,8 +106,8 @@ jobs:
       - name: 压缩为固定名 zip
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $inner = "dsh-pet-$version-win-x64"
-          $zip = Join-Path $env:GITHUB_WORKSPACE 'dsh-pet-win-x64.zip'
+          $inner = "dsh-pet-manager-$version-win-x64"
+          $zip = Join-Path $env:GITHUB_WORKSPACE 'dsh-pet-manager-win-x64.zip'
 
           New-Item -ItemType Directory -Path "stage/$inner" -Force | Out-Null
           Copy-Item -Path "dist-app/win-unpacked/*" -Destination "stage/$inner" -Recurse
@@ -128,8 +128,8 @@ jobs:
       - name: 上传构建产物（发布失败也能下载排查）
         uses: actions/upload-artifact@v4
         with:
-          name: dsh-pet-win-x64
-          path: dsh-pet-win-x64.zip
+          name: dsh-pet-manager-win-x64
+          path: dsh-pet-manager-win-x64.zip
           retention-days: 7
           if-no-files-found: error
 
@@ -154,7 +154,7 @@ jobs:
         run: |
           # zip 打在仓库根（GITHUB_WORKSPACE），而本 job 的 run 步骤默认 cwd 是 dsh-pet/：
           # 必须用绝对路径，否则 gh 会报 no matches found（实测踩过）。
-          $zip = Join-Path $env:GITHUB_WORKSPACE 'dsh-pet-win-x64.zip'
+          $zip = Join-Path $env:GITHUB_WORKSPACE 'dsh-pet-manager-win-x64.zip'
           if (-not (Test-Path $zip)) { Write-Error "找不到待上传的 zip：$zip"; exit 1 }
           "上传 {0}（{1:N1} MB）→ release {2}" -f $zip, ((Get-Item $zip).Length / 1MB), $env:TAG
           gh release upload $env:TAG $zip --clobber

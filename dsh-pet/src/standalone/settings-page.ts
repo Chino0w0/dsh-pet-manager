@@ -7,7 +7,7 @@
  * @module dsh-pet/src/standalone/settings-page
  */
 import { CORNER_SET } from '../host/config/constants.ts';
-import { EDGE_PROVIDER, EDGE_PROVIDER_ID } from '../host/voice/builtin-edge.ts';
+import { SYSTEM_VOICE_PROVIDER, SYSTEM_VOICE_PROVIDER_ID } from '../host/voice/builtin-system.ts';
 import { limitedVoiceId } from '../host/voice/types.ts';
 import { VOICES, DEFAULT_VOICE } from '../host/voice/voices.ts';
 import { LOGO_URL } from '../shared/avatar.ts';
@@ -40,12 +40,12 @@ export const settingsScript = [
   '(function () {',
   coreScript(ROUTE_SEGMENT, {
     voices: VOICES.map((voice) => ({
-      id: limitedVoiceId(EDGE_PROVIDER_ID, voice.id),
+      id: limitedVoiceId(SYSTEM_VOICE_PROVIDER_ID, voice.id),
       name: voice.name,
       tag: voice.tag,
-      provider: EDGE_PROVIDER.name,
+      provider: SYSTEM_VOICE_PROVIDER.name,
     })),
-    defaultVoice: limitedVoiceId(EDGE_PROVIDER_ID, DEFAULT_VOICE),
+    defaultVoice: limitedVoiceId(SYSTEM_VOICE_PROVIDER_ID, DEFAULT_VOICE),
     fonts: FONT_PRESETS.map((preset) => preset.id),
     displays: PET_DISPLAYS,
     corners: [...CORNER_SET],

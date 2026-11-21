@@ -1,26 +1,27 @@
 {
-  "name": "dsh-pet",
-  "version": "0.4.9",
-  "description": "吃白饭的蓝色大肥鱼，赖在 DeepSeek Harness 里不走了。平时爱玩魔方、爱吃各种零食、偶尔打个盹，闲不住就在桌面上溜达两圈，被你拖来甩去也照旧赖着；你忙起来它跟着忙前忙后，也会帮你打理余额钱包，闲下来爱碎碎念，还乐意陪你唠两句。",
+  "name": "dsh-pet-manager",
+  "version": "0.1.0-alpha.1",
+  "description": "DSH 桌宠系统管理器：基于 dsh-pet 打造的开源桌面宠物与个人电脑管家（系统监控联动、磁盘清理、AI 文件整理、进程与启动项管理）。代码 MIT，大肥鱼角色素材遵循 CC BY-NC-SA 4.0 非商用协议。",
   "icon": "assets/logo.png",
   "keywords": [
     "dsh",
-    "dsh-plugin",
-    "deepseek-harness",
+    "dsh-pet",
+    "dsh-pet-manager",
     "desktop-pet",
-    "pet",
-    "floating-widget",
-    "web-ui",
+    "pc-manager",
+    "system-monitor",
+    "ai-agent",
+    "electron",
     "cordis",
     "react"
   ],
-  "homepage": "https://github.com/PC2005-cloud/dsh-pet#readme",
+  "homepage": "https://github.com/Chino0w0/dsh-pet-manager#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/PC2005-cloud/dsh-pet.git"
+    "url": "git+https://github.com/Chino0w0/dsh-pet-manager.git"
   },
   "bugs": {
-    "url": "https://github.com/PC2005-cloud/dsh-pet/issues"
+    "url": "https://github.com/Chino0w0/dsh-pet-manager/issues"
   },
   "_comment": [
     "=============== dsh-pet 包清单说明 ===============",
@@ -103,7 +104,6 @@
     "node": ">=22.12.0"
   },
   "dependencies": {
-    "@andresaya/edge-tts": "^1.9.1",
     "@anthropic-ai/sdk": "0.135.0",
     "@electron-internal/extract-zip": "^1.0.5",
     "@electron/get": "^5.1.0",
