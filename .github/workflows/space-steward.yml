@@ -1,0 +1,43 @@
+name: Windows space steward
+on:
+  pull_request:
+    paths:
+      - 'dsh-pet/**'
+      - 'openapi.yaml'
+      - 'API.md'
+      - '.agents/skills/pc-*/**'
+      - '.github/workflows/space-steward.yml'
+permissions:
+  contents: read
+concurrency:
+  group: space-steward-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: dsh-pet
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - run: pnpm install --frozen-lockfile
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run check:cycles
+      - run: npm run check:runtime
+      - run: npm run check:openapi
+      - run: node scripts/prepack-check.js
+      - run: npm test
+      - run: pnpm exec playwright install chromium
+      - run: npm run test:ui
