@@ -1,6 +1,6 @@
 /**
- * 对话发送：把一句输入交给宿主 `POST /chat`，只回执成败。
- * 正文展示不走这里——回复统一从 `/state` 的 `pets.<id>.say` 读。
+ * 对话发送：把一句输入交给宿主 `POST /chat`，返回成败与可选的临时答复。
+ * 普通聊天沿用历史或气泡展示；不入记忆的回合通过当前请求返回。
  * @module dsh-pet/src/shared/chat/send
  */
 
@@ -10,9 +10,9 @@ export interface ChatAttachment {
   readonly data: string;
 }
 
-/** 发送回执：本类型只声明消费方用到的 ok，正文展示一律走 /state 的 pets.<id>.say。 */
+/** 发送回执：临时回复只在当前窗口展示，不经历史接口或语音。 */
 export type ChatSendState =
-  | { ok: true }
+  | { ok: true; ephemeralText?: string }
   | { ok: false; reason: 'provider-missing' | 'generate-error' | 'config-error' | 'bad-request'; message?: string };
 
 /** 对话要等 LLM 生成回复，比碎碎念（30s）放宽一倍 */
@@ -50,5 +50,5 @@ export async function sendChat(baseUrl: string, text: string, attachment?: ChatA
       message: typeof o.message === 'string' ? o.message : undefined,
     };
   }
-  return { ok: true };
+  return o.ephemeral === true && typeof o.text === 'string' ? { ok: true, ephemeralText: o.text } : { ok: true };
 }

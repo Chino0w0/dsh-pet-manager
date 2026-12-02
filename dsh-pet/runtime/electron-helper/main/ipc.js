@@ -13,11 +13,12 @@ const { decideWindowIgnore } = require('../pointer-target.js');
  *
  * @param deps.ipcMain - Electron ipcMain。
  * @param deps.petWindows - 窗口能力（state 与方法）。
+ * @param deps.managerWindow - 独立模式原生无边框「电脑管家」窗口管理器（可选）。
  * @param deps.shell - Electron shell（打开站点）。
- * @param deps.openTarget - 菜单首项的去向：desktop 唤起桌面应用；其余形态交给默认浏览器打开已鉴权地址。
+ * @param deps.openTarget - 菜单首项的去向：desktop 唤起桌面应用；standalone 呼起原生电脑管家窗；其余形态交给默认浏览器打开已鉴权地址。
  * @param deps.petRoute - 宠物路由前缀。
  */
-function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
+function registerIpc({ ipcMain, petWindows, managerWindow, shell, openTarget, petRoute }) {
   // 宠物窗口跟随：renderer 逐帧上报窗口内容区位置/尺寸
   ipcMain.on('pet:set-bounds', (event, bounds) => {
     const win = BrowserWindow.fromWebContents(event.sender);
@@ -154,8 +155,8 @@ function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
   // 只有 desktop 形态能发——协议是系统级注册的，dsh web 形态下发它会把桌面版 DSH 拉起来。
   const focusDesktopApp = () => shell.openExternal('dsh://open');
 
-  // 去向由宿主形态决定：desktop 把主窗口叫回前台，比 spawn 宿主 exe 干净；site 则是原行为：
-  // 系统默认浏览器打开站点。
+  // 去向由宿主形态决定：desktop 把主窗口叫回前台；standalone 在同进程按需呼起原生无边框「电脑管家」窗口
+  // （不打开外部浏览器，关闭即销毁释放内存）；其余形态走系统默认浏览器打开站点。
   ipcMain.on('pet:open-site', (event, payload) => {
     const url = payload && typeof payload === 'object' ? String(payload.url || '') : '';
     if (!/^https?:[/][/]/.test(url)) return;
@@ -166,6 +167,9 @@ function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
         openSite(url);
       });
       return;
+    }
+    if (openTarget === 'standalone' && managerWindow) {
+      if (managerWindow.open(url, 'manager')) return;
     }
     openSite(url);
   });

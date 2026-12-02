@@ -2,7 +2,7 @@ openapi: 3.1.0
 
 info:
   title: dsh-pet HTTP API
-  version: 0.4.9
+  version: 0.1.0-alpha.1
   summary: DSH 桌宠插件的宿主 HTTP 接口
   description: |
     dsh-pet 的宿主（host）半侧通过 DSH 的 `webServer` 服务注册**一条前缀路由** `/dsh-pet-7340`，
@@ -16,8 +16,7 @@ info:
     - `servers` 里的 `http://127.0.0.1:{port}` 是占位——`{port}` 就是 `ctx.webServer.port`，
       也就是 `dsh web` 启动时打印的地址（未显式指定端口时默认 3080）。
       插件本身不固定监听端口，只往宿主的 Web 服务上挂路由。
-    - 只监听 **127.0.0.1**，不对外网暴露，也**没有任何鉴权**：任何能访问本机该端口的进程都能调用。
-      请勿把该端口转发/代理到公网。
+    - DSH 部署由宿主控制访问。独立模式校验回环 Host 与来源；写操作和敏感读取（含 manager、chat、whisper）需要进程令牌或同源会话 cookie。不要转发到公网。
     - 桌面半侧不走 HTTP，而是 `dsh-pet-bridge://` 自定义 scheme 经主进程管道转发到**同一个**
       `handlePetRoute`。所以下表所有路径对两端行为完全一致。
 
@@ -57,10 +56,10 @@ info:
     - **要触发行为** → `POST` 对应动作端点，收到 `ok` 后**立刻**再 `GET /state` 一次，
       即可 0 延迟拿到结果（不必等下一个轮询周期）。
 
-    状态码约定（全插件统一）：
+    状态码约定：独立模式鉴权可能先返回 403；清理协议可返回 400，Windows 清单读取不完整可返回 503。
 
     - **业务失败 → `200`**：请求进到处理器并给出了结论（缺参、未知宠物、被占用、生成失败、
-      配置解析不了），一律 `200` + `FailureResponse`，`reason` 说明是哪一种。
+      配置解析不了），通常为 `200` + `FailureResponse`，`reason` 说明是哪一种。
       调用方按 `reason` 分支，**不要用状态码判断业务**。
     - **协议失败 → 真实状态码**：路径不存在 `404`、方法不对 `405`、请求体不是合法 JSON `400`、
       请求体超限 `413`、未预期异常 `500`。这些判定发生在业务之前，响应体仍是同一个失败实体。
@@ -73,7 +72,7 @@ info:
 
 externalDocs:
   description: 项目仓库与使用说明
-  url: https://github.com/PC2005-cloud/dsh-pet
+  url: https://github.com/Chino0w0/dsh-pet-manager
 
 servers:
   - url: http://127.0.0.1:{port}
@@ -98,6 +97,8 @@ tags:
     description: 语音合成——参数校验、排队与缓存都在宿主，成功时直接返回 mp3 文件
   - name: Memory
     description: 长期记忆实现目录——第三方注册进来，配置项 memoryProvider 的取值来源
+  - name: 电脑管家
+    description: 电脑管家——实时系统监控与体检、垃圾扫描与 AI 清理、Everything 检索与可撤销整理、进程/启动项/右键菜单与快捷控制
 
 paths:
   /dsh-pet-7340/state:
@@ -443,6 +444,9 @@ paths:
 
   /dsh-pet-7340/whisper:
     post:
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
       tags: [Action]
       operationId: whisper
       summary: 让指定宠物立刻说一句
@@ -476,6 +480,8 @@ paths:
           schema:
             type: string
       responses:
+        "403":
+          $ref: "#/components/responses/StandaloneDenied"
         "200":
           description: |
             生成结果。注意 HTTP 状态码**恒为 200**（除 405）：失败通过 `ok: false` 表达，
@@ -1660,6 +1666,9 @@ paths:
 
   /dsh-pet-7340/chat:
     get:
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
       tags: [Action]
       operationId: getChatMemory
       summary: 读取最近对话记忆窗口
@@ -1680,6 +1689,8 @@ paths:
             minimum: 0
             maximum: 200
       responses:
+        "403":
+          $ref: "#/components/responses/StandaloneDenied"
         "200":
           description: |
             最近窗口。**失败也是 200**（`{ ok: false, reason }`），靠 `ok` 区分：
@@ -1709,12 +1720,18 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
     post:
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
       tags: [Action]
       operationId: sendChat
       summary: 对指定宠物说一句话并生成回复
       description: |
-        携带历史上下文生成回复，把「问 + 答」写入记忆，并把回复写进 `pets.<id>.say`，
+        普通对话携带历史上下文生成回复，把「问 + 答」写入记忆，并把回复写进 `pets.<id>.say`，
         同时**随响应带回**回复文本（`text`，生成端若选了配图则另有 `image`）。
+
+        空间查询、选中项解释和只读预览返回 `ephemeral: true`，不进入聊天历史或长期记忆，不接受附件，不启动扫描。
+        只有逐字预览接收方和摘要并确认本轮发送才调用宿主模型。路径、文件名或进程历史不会随摘要发出；没有模型或断网时仍可使用本地模板。
 
         文本仍然照旧写进 `pets.<id>.say`：其它消费端继续从 `/state` 读，返回值只是
         让调用的这一方不必再拉一拍——两处是同一份文本，不是两个真相。
@@ -1780,6 +1797,8 @@ paths:
                     mediaType: image/jpeg
                     data: "<base64 编码的 JPEG 字节>"
       responses:
+        "403":
+          $ref: "#/components/responses/StandaloneDenied"
         "200":
           description: |
             恒为 200（除 405）。`reason` 取值：`pet-required`（没给 pet）、`unknown-pet`（没有这只宠物，
@@ -1791,11 +1810,18 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - $ref: "#/components/schemas/SayResponse"
+                  - allOf:
+                      - $ref: "#/components/schemas/SayResponse"
+                      - type: object
+                        properties:
+                          ephemeral: { type: boolean, const: true, description: 本轮仅临时展示，不写入历史。 }
                   - $ref: "#/components/schemas/FailureResponse"
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
     delete:
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
       tags: [Action]
       operationId: deleteChatHistory
       summary: 删除指定宠物的对话记忆
@@ -1824,6 +1850,8 @@ paths:
               format: int64
               minimum: 0
       responses:
+        "403":
+          $ref: "#/components/responses/StandaloneDenied"
         "200":
           description: |
             恒为 200（除 405）。成功是 `{ ok: true, removed }`；失败是 `{ ok: false, reason }`：
@@ -1848,6 +1876,9 @@ paths:
 
   /dsh-pet-7340/chat/memory:
     get:
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
       tags: [Action]
       operationId: listOrphanChatMemory
       summary: 列出已删宠物残留的对话历史
@@ -1856,6 +1887,8 @@ paths:
         可达范围（那里要求宠物存在），也不会自己消失。这个端点把它们列出来，**只给条数与最后时间，
         不返回正文**。
       responses:
+        "403":
+          $ref: "#/components/responses/StandaloneDenied"
         "200":
           description: |
             恒为 200。成功 `{ ok: true, orphans }`；读取失败是 `{ ok: false, reason: 'generate-error' }`。
@@ -1892,11 +1925,16 @@ paths:
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
     delete:
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
       tags: [Action]
       operationId: clearOrphanChatMemory
       summary: 清空已删宠物残留的对话历史
       description: 一次清掉所有「配置里已不存在、但记忆里还有」的分桶，**不可撤销**。
       responses:
+        "403":
+          $ref: "#/components/responses/StandaloneDenied"
         "200":
           description: |
             恒为 200。成功 `{ ok: true, pets, messages }`（删掉的宠物数与消息条数，没有残留时都是 0）；
@@ -3332,7 +3370,2039 @@ paths:
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
 
+  /dsh-pet-7340/manager/config:
+    get:
+      tags:
+        - 电脑管家
+      operationId: getManagerConfig
+      summary: 读取脱敏后的电脑管家配置
+      description: 隐藏明文 `apiKey`，仅返回 `ai.hasApiKey` 状态。
+      responses:
+        '200':
+          description: 脱敏后的管家配置
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerConfigResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+    put:
+      tags:
+        - 电脑管家
+      operationId: updateManagerConfig
+      summary: 局部更新电脑管家配置
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagerConfigPatch'
+      responses:
+        '200':
+          description: 更新后的脱敏配置或业务失败
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerConfigResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体超出上限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailureResponse'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/health:
+    get:
+      tags:
+        - 电脑管家
+      operationId: getManagerHealth
+      summary: 获取电脑体检报告与健康评分
+      parameters:
+        - name: refresh
+          in: query
+          required: false
+          description: 传 `1` 时强制立即重采一次实时监控指标
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 电脑体检综合报告
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerHealthResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      description: 分数只使用实际取得且带权重的指标；只有清单或无测量时为 null / unknown。checkedCount 仍反映非跳过项数量。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/skills:
+    get:
+      tags:
+        - 电脑管家
+      operationId: listManagerSkills
+      summary: 列出内置与用户覆盖的电脑管家 Agent Skills
+      responses:
+        '200':
+          description: Skill 摘要列表
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerSkillsResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/monitor:
+    get:
+      tags:
+        - 电脑管家
+      operationId: getManagerMonitor
+      summary: 读取实时系统监控最新快照、历史曲线与生效开关
+      parameters:
+        - name: refresh
+          in: query
+          required: false
+          description: 传 `1` 时立即采样一次
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 监控状态与历史序列
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerMonitorResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/cleaner/scan:
+    post:
+      tags:
+        - 电脑管家
+      operationId: scanManagerCleaner
+      summary: 只读分类扫描磁盘垃圾
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                categories:
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                      - temp
+                      - browser-cache
+                      - dev-cache
+                      - logs
+                      - large-files
+                      - duplicates
+                rootDir:
+                  type: string
+                minBytes:
+                  type: integer
+                  minimum: 0
+                limit:
+                  type: integer
+                  minimum: 1
+      responses:
+        '200':
+          description: 只读垃圾扫描报告
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerCleanerScanResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/cleaner/hotspots:
+    get:
+      tags:
+        - 电脑管家
+      operationId: getManagerCleanerHotspots
+      summary: 获取最近一次只读扫描聚类后的紧凑热点目录桶总览
+      responses:
+        '200':
+          description: 热点目录桶总览（含目录体积、年龄分布、Top 扩展名与重复文件摘要）
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerCleanerHotspotsResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/cleaner/inspect:
+    post:
+      tags:
+        - 电脑管家
+      operationId: inspectManagerCleanerBucket
+      summary: 按需只读下钻查看单个热点目录桶或目录前缀内的文件明细
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bucketId:
+                  type: string
+                dirPrefix:
+                  type: string
+                ext:
+                  type: string
+                minBytes:
+                  type: integer
+                  minimum: 0
+                sortBy:
+                  type: string
+                  enum:
+                    - size
+                    - newest
+                    - oldest
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 50
+                offset:
+                  type: integer
+                  minimum: 0
+      responses:
+        '200':
+          description: 分页下钻文件明细与扩展名分布
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerCleanerInspectResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/cleaner/agent/start:
+    post:
+      tags:
+        - 电脑管家
+      operationId: startManagerCleanupAgentJob
+      summary: 启动异步分步 AI 垃圾审查任务（复用服务端扫描缓存，无需回传全量报告）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                userInstruction:
+                  type: string
+                  maxLength: 4000
+                maxSteps:
+                  type: integer
+                  minimum: 2
+                  maximum: 8
+                consentToModel:
+                  type: boolean
+                  const: true
+              required:
+                - consentToModel
+              additionalProperties: false
+      responses:
+        '200':
+          description: 已创建的分步审查任务快照
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerCleanerAgentJobResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      description: 仅在展示本次接收方、匿名桶/文件编号、统计字段和附加文字后调用。consentToModel 只同意本次模型审查，不授权文件操作。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/cleaner/agent/status:
+    get:
+      tags:
+        - 电脑管家
+      operationId: getManagerCleanupAgentJobStatus
+      summary: 轮询异步分步 AI 垃圾审查任务的实时步骤轨迹与最终清理方案
+      parameters:
+        - name: jobId
+          in: query
+          required: true
+          description: 由 POST /manager/cleaner/agent/start 返回的任务 ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 分步审查任务状态、步骤轨迹与完成后的分级清理方案
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerCleanerAgentJobResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/cleaner/ai-plan:
+    post:
+      tags:
+        - 电脑管家
+      operationId: generateManagerCleanupPlan
+      summary: 结合 pc-cleanup Skill 分步审查并生成分级 AI 清理计划
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                userInstruction:
+                  type: string
+                  maxLength: 4000
+                maxSteps:
+                  type: integer
+                  minimum: 2
+                  maximum: 8
+                report:
+                  type: object
+                  required:
+                    - scannedAt
+                    - durationMs
+                    - items
+                    - categories
+                    - totalBytes
+                  properties:
+                    scannedAt:
+                      type: string
+                    durationMs:
+                      type: number
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/CleanupAdvisoryFile'
+                    categories:
+                      type: array
+                      items:
+                        type: object
+                        required:
+                          - category
+                          - itemCount
+                          - totalBytes
+                        properties:
+                          category:
+                            type: string
+                            enum:
+                              - temp
+                              - browser-cache
+                              - dev-cache
+                              - logs
+                              - large-files
+                              - duplicates
+                          itemCount:
+                            type: integer
+                          totalBytes:
+                            type: number
+                    duplicateGroups:
+                      type: array
+                      items:
+                        type: object
+                        required:
+                          - hash
+                          - sizeBytes
+                          - wastedBytes
+                          - files
+                        properties:
+                          hash:
+                            type: string
+                          sizeBytes:
+                            type: number
+                          wastedBytes:
+                            type: number
+                          files:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/CleanupAdvisoryFile'
+                    totalBytes:
+                      type: number
+                    warnings:
+                      type: array
+                      items:
+                        type: string
+                consentToModel:
+                  type: boolean
+                  const: true
+              required:
+                - consentToModel
+              additionalProperties: false
+      responses:
+        '200':
+          description: 经路径白名单与红线过滤后的 AI 清理计划（含目录桶与重点单文件建议）
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerCleanerPlanResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      description: 仅在展示本次接收方、匿名桶/文件编号、统计字段和附加文字后调用。consentToModel 只同意本次模型审查，不授权文件操作。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/cleaner/execute:
+    post:
+      tags:
+        - 电脑管家
+      operationId: executeManagerCleanup
+      summary: 执行已确认且未使用的固定计划；内置隔离必须明确选择 quarantine，不释放空间
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - scanId
+                - planId
+                - confirmed
+              properties:
+                scanId:
+                  type: string
+                  format: uuid
+                planId:
+                  type: string
+                  format: uuid
+                confirmed:
+                  type: boolean
+                  const: true
+                action:
+                  type: string
+                  enum:
+                    - quarantine
+                    - recycle
+                  description: 必须与预览 action 一致。内置隔离须显式传 quarantine；仅受支持的身份绑定适配器可提供 recycle。
+              additionalProperties: false
+      responses:
+        '200':
+          description: 清理执行汇总与逐项结果
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerCleanerExecuteResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/files/everything-status:
+    get:
+      tags:
+        - 电脑管家
+      operationId: getManagerEverythingStatus
+      summary: 探测 Voidtools Everything 连接状态与当前后端模式
+      responses:
+        '200':
+          description: Everything 状态探测结果
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerGenericOkResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      parameters:
+        - name: dir
+          in: query
+          required: false
+          description: 实际索引探测的授权目录；省略则不探测，不能据此声称索引可用。
+          schema:
+            type: string
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/files/search:
+    get:
+      tags:
+        - 电脑管家
+      operationId: searchManagerFiles
+      summary: 在显式本机目录范围内检索并报告覆盖和回退
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 检索关键字
+          schema:
+            type: string
+        - name: dir
+          in: query
+          required: true
+          description: 限定检索根目录
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: 最大返回条数
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 检索模式与命中文件列表
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerFileSearchResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/organizer/scan:
+    post:
+      tags:
+        - 电脑管家
+      operationId: scanManagerOrganizer
+      summary: 生成目标目录画像与只读轻量文档摘要
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rootDir
+              properties:
+                rootDir:
+                  type: string
+                inspectDocs:
+                  type: boolean
+                  default: false
+                  description: 仅明确置 true 才采样受支持文档。扫描不自动授权给模型。
+                maxFiles:
+                  type: integer
+      responses:
+        '200':
+          description: 目录画像与文档摘要列表
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerOrganizerScanResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/organizer/ai-plan:
+    post:
+      tags:
+        - 电脑管家
+      operationId: generateManagerOrganizePlan
+      summary: 结合 pc-file-organizer Skill 生成带冲突预检的 Dry-Run 整理方案
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - disclosureId
+                - consentToModel
+              properties:
+                disclosureId:
+                  type: string
+                  format: uuid
+                consentToModel:
+                  type: boolean
+                  const: true
+              additionalProperties: false
+      responses:
+        '200':
+          description: 经沙箱围栏与冲突标注的整理方案
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerOrganizerPlanResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      description: 仅消费仍有效的披露，过期、重放或接收方不符时需要重新预览。返回计划不等于执行。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/organizer/execute:
+    post:
+      tags:
+        - 电脑管家
+      operationId: executeManagerOrganizePlan
+      summary: 执行用户确认的文件整理方案并自动记录撤销批次
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rootDir
+                - plan
+              properties:
+                rootDir:
+                  type: string
+                plan:
+                  type: object
+                dryRun:
+                  type: boolean
+      responses:
+        '200':
+          description: 整理执行明细与撤销批次 batchId
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerOrganizerExecuteResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      description: 先显式 dryRun:true 看 Diff，再由用户确认真实操作。省略 dryRun 不等于预演。批次回滚可能部分失败。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/organizer/undo-logs:
+    get:
+      tags:
+        - 电脑管家
+      operationId: listManagerUndoLogs
+      summary: 列出文件整理历史撤销批次
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: 最大返回批次数
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 撤销批次列表
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerUndoLogsResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/organizer/rollback:
+    post:
+      tags:
+        - 电脑管家
+      operationId: rollbackManagerUndoBatch
+      summary: 按批次 ID 严格逆序回滚文件整理操作
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - batchId
+              properties:
+                batchId:
+                  type: string
+                dryRun:
+                  type: boolean
+                conflictStrategy:
+                  type: string
+                  enum:
+                    - skip
+                    - rename
+      responses:
+        '200':
+          description: 逆序回滚汇总与逐项结果
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerGenericOkResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      description: 先 dryRun:true 检查，确认批次与冲突策略后再执行；检查逐项结果。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/processes:
+    get:
+      tags:
+        - 电脑管家
+      operationId: listManagerProcesses
+      summary: 查询实时系统进程列表
+      parameters:
+        - name: sortBy
+          in: query
+          required: false
+          description: 排序维度（memory/cpu/pid/name）
+          schema:
+            type: string
+            enum:
+              - memory
+              - cpu
+              - pid
+              - name
+        - name: limit
+          in: query
+          required: false
+          description: 最大返回条数
+          schema:
+            type: integer
+        - name: search
+          in: query
+          required: false
+          description: 关键词过滤
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 进程列表
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerListResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/processes/terminate:
+    post:
+      tags:
+        - 电脑管家
+      operationId: terminateManagerProcess
+      summary: 安全终止非受保护进程
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - pid
+              properties:
+                pid:
+                  type: integer
+                  minimum: 1
+      responses:
+        '200':
+          description: 控制操作结果
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerControlActionResult'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/processes/locate:
+    post:
+      tags:
+        - 电脑管家
+      operationId: locateManagerProcess
+      summary: 在文件管理器中打开并选中进程可执行文件位置
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - exePath
+              properties:
+                exePath:
+                  type: string
+      responses:
+        '200':
+          description: 控制操作结果
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerControlActionResult'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/startup:
+    get:
+      tags:
+        - 电脑管家
+      operationId: listManagerStartupItems
+      summary: 读取 Windows 登录启动项预览；未完整读取时拒绝切换
+      responses:
+        '200':
+          description: revision 只对可更改项提供；请检查来源、命令与只读原因。
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - complete
+                      - items
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      complete:
+                        type: boolean
+                        const: true
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            - id
+                            - enabled
+                          properties:
+                            id:
+                              type: string
+                            enabled:
+                              type: boolean
+                            revision:
+                              type: string
+                              pattern: ^[0-9a-f]{64}$
+                            readOnlyReason:
+                              type: string
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          description: 数据不完整，不应显示为空列表。
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - ok
+                  - complete
+                  - code
+                  - message
+                properties:
+                  ok:
+                    type: boolean
+                    const: false
+                  complete:
+                    type: boolean
+                    const: false
+                  code:
+                    type: string
+                    const: read-incomplete
+                  message:
+                    type: string
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/startup/toggle:
+    post:
+      tags:
+        - 电脑管家
+      operationId: toggleManagerStartupItem
+      summary: 安全可逆地禁用或恢复开机启动项
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagerToggleRequest'
+      responses:
+        '200':
+          description: 控制操作结果
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerControlActionResult'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      description: 用清单中的最新 revision 逐项确认。条目变化、禁止修改、权限或恢复日志不足时不强行操作。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/context-menu:
+    get:
+      tags:
+        - 电脑管家
+      operationId: listManagerContextMenuItems
+      summary: 读取 Windows 经典静态菜单预览；复杂和受保护项只供审阅
+      responses:
+        '200':
+          description: revision 只对可更改项提供；请检查来源、命令与只读原因。
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - complete
+                      - items
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      complete:
+                        type: boolean
+                        const: true
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            - id
+                            - enabled
+                          properties:
+                            id:
+                              type: string
+                            enabled:
+                              type: boolean
+                            revision:
+                              type: string
+                              pattern: ^[0-9a-f]{64}$
+                            readOnlyReason:
+                              type: string
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          description: 数据不完整，不应显示为空列表。
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - ok
+                  - complete
+                  - code
+                  - message
+                properties:
+                  ok:
+                    type: boolean
+                    const: false
+                  complete:
+                    type: boolean
+                    const: false
+                  code:
+                    type: string
+                    const: read-incomplete
+                  message:
+                    type: string
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/context-menu/toggle:
+    post:
+      tags:
+        - 电脑管家
+      operationId: toggleManagerContextMenuItem
+      summary: 安全可逆地禁用或恢复 Windows 右键菜单项
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagerToggleRequest'
+      responses:
+        '200':
+          description: 控制操作结果
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerControlActionResult'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      description: 用清单中的最新 revision 逐项确认。条目变化、禁止修改、权限或恢复日志不足时不强行操作。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/quick-action:
+    post:
+      tags:
+        - 电脑管家
+      operationId: runManagerQuickAction
+      summary: 执行日常快捷系统控制动作
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - action
+              properties:
+                action:
+                  type: string
+                  enum:
+                    - lock-screen
+                    - schedule-shutdown
+                    - cancel-shutdown
+                    - open-taskmgr
+                    - clear-clipboard
+                    - open-storage-settings
+                    - open-apps-settings
+                delaySeconds:
+                  type: integer
+                  minimum: 60
+                  maximum: 86400
+      responses:
+        '200':
+          description: 快捷控制结果
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerControlActionResult'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/focus:
+    get:
+      tags:
+        - 电脑管家
+      operationId: getManagerFocusConfig
+      summary: 读取专注/护眼提醒配置与运行快照
+      responses:
+        '200':
+          description: 专注提醒配置与倒计时快照
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerFocusResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+    put:
+      tags:
+        - 电脑管家
+      operationId: updateManagerFocusConfig
+      summary: 更新专注/护眼提醒配置或执行启停/暂停/重置控制
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                intervalMinutes:
+                  type: integer
+                  minimum: 1
+                  maximum: 480
+                breakMinutes:
+                  type: integer
+                  minimum: 1
+                  maximum: 60
+                message:
+                  type: string
+                action:
+                  type: string
+                  enum:
+                    - start
+                    - pause
+                    - resume
+                    - reset
+                    - stop
+      responses:
+        '200':
+          description: 更新后的专注提醒配置与快照
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ManagerFocusResponse'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/space:
+    get:
+      tags:
+        - 电脑管家
+      operationId: getSpaceSnapshot
+      summary: 读取卷容量与授权根缓存；不启动目录遍历
+      responses:
+        '200':
+          description: 读取卷容量与授权根缓存；不启动目录遍历
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - snapshot
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      snapshot:
+                        $ref: '#/components/schemas/SpaceSnapshot'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+      parameters:
+        - name: volumeId
+          in: query
+          required: false
+          schema:
+            type: string
+            description: 来自 snapshot.volumes[].volumeId 的不透明标识。
+          description: 不传取默认卷；只读，不枚举其他目录。
+  /dsh-pet-7340/manager/space/baseline:
+    post:
+      tags:
+        - 电脑管家
+      operationId: createSpaceBaseline
+      summary: 明确授权单个目录并建立有界基线
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rootDir
+                - authorized
+              properties:
+                rootDir:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                authorized:
+                  type: boolean
+                  const: true
+              additionalProperties: false
+      responses:
+        '200':
+          description: 明确授权单个目录并建立有界基线
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - snapshot
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      snapshot:
+                        $ref: '#/components/schemas/SpaceSnapshot'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/space/refresh:
+    post:
+      tags:
+        - 电脑管家
+      operationId: refreshSpaceRoot
+      summary: 核对根；只在缓存不新鲜时重新测量
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rootId
+              properties:
+                rootId:
+                  type: string
+                  format: uuid
+              additionalProperties: false
+      responses:
+        '200':
+          description: 核对根；只在缓存不新鲜时重新测量
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - snapshot
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      snapshot:
+                        $ref: '#/components/schemas/SpaceSnapshot'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/space/cancel:
+    post:
+      tags:
+        - 电脑管家
+      operationId: cancelSpaceRoot
+      summary: 请求取消该根在途测量
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rootId
+              properties:
+                rootId:
+                  type: string
+                  format: uuid
+              additionalProperties: false
+      responses:
+        '200':
+          description: 请求取消该根在途测量
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - snapshot
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      snapshot:
+                        $ref: '#/components/schemas/SpaceSnapshot'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/space/ignore:
+    post:
+      tags:
+        - 电脑管家
+      operationId: setSpaceRootIgnored
+      summary: 更改关注偏好，不删除目录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rootId
+                - ignored
+              properties:
+                rootId:
+                  type: string
+                  format: uuid
+                ignored:
+                  type: boolean
+              additionalProperties: false
+      responses:
+        '200':
+          description: 更改关注偏好，不删除目录
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - snapshot
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      snapshot:
+                        $ref: '#/components/schemas/SpaceSnapshot'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/space/target:
+    post:
+      tags:
+        - 电脑管家
+      operationId: setSpaceTarget
+      summary: 设置十进制 GB 目标，不授权清理
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - targetGb
+              properties:
+                volumeId:
+                  type: string
+                  description: 来自 snapshot.volumes[].volumeId 的不透明标识。
+                targetGb:
+                  type: number
+                  minimum: 0
+                  maximum: 1000000
+              additionalProperties: false
+      responses:
+        '200':
+          description: 设置十进制 GB 目标，不授权清理
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - snapshot
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      snapshot:
+                        $ref: '#/components/schemas/SpaceSnapshot'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/space/archive/preview:
+    post:
+      tags:
+        - 电脑管家
+      operationId: previewSpaceArchive
+      summary: 预览从新鲜基线榜单复制到另一个授权根；不移除原件
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rootId
+                - baselineId
+                - row
+                - destinationRootId
+              properties:
+                rootId:
+                  type: string
+                  format: uuid
+                baselineId:
+                  type: string
+                  format: uuid
+                row:
+                  type: integer
+                  minimum: 1
+                  maximum: 16
+                destinationRootId:
+                  type: string
+                  format: uuid
+              additionalProperties: false
+      responses:
+        '200':
+          description: 预览从新鲜基线榜单复制到另一个授权根；不移除原件
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - preview
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      preview:
+                        $ref: '#/components/schemas/SpaceArchivePreview'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/space/archive/execute:
+    post:
+      tags:
+        - 电脑管家
+      operationId: executeSpaceArchive
+      summary: 消费限时预览并校验归档副本；不覆盖目标
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - previewId
+                - confirmed
+              properties:
+                previewId:
+                  type: string
+                  format: uuid
+                confirmed:
+                  type: boolean
+                  const: true
+              additionalProperties: false
+      responses:
+        '200':
+          description: 消费限时预览并校验归档副本；不覆盖目标
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - receipt
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      receipt:
+                        $ref: '#/components/schemas/SpaceArchiveReceipt'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/space/archive/cancel:
+    post:
+      tags:
+        - 电脑管家
+      operationId: cancelSpaceArchive
+      summary: 作废待用预览或取消对应的在途复制
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - previewId
+              properties:
+                previewId:
+                  type: string
+                  format: uuid
+              additionalProperties: false
+      responses:
+        '200':
+          description: 作废待用预览或取消对应的在途复制
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/cleaner/preview:
+    post:
+      tags:
+        - 电脑管家
+      operationId: previewManagerCleanup
+      summary: 从当前扫描选定候选，生成单次执行计划
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - scanId
+              properties:
+                scanId:
+                  type: string
+                  format: uuid
+                paths:
+                  type: array
+                  items:
+                    type: string
+                  maxItems: 10000
+                bucketIds:
+                  type: array
+                  items:
+                    type: string
+                  maxItems: 200
+                bucketAgeFilters:
+                  type: object
+                  additionalProperties:
+                    type: string
+                    enum:
+                      - all
+                      - older-than-24h
+                      - older-than-7d
+                      - older-than-30d
+              additionalProperties: false
+              anyOf:
+                - required:
+                    - paths
+                  properties:
+                    paths:
+                      minItems: 1
+                - required:
+                    - bucketIds
+                  properties:
+                    bucketIds:
+                      minItems: 1
+      responses:
+        '200':
+          description: 从当前扫描选定候选，生成单次执行计划
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - plan
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      plan:
+                        $ref: '#/components/schemas/CleanupPreview'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/cleaner/quarantine:
+    get:
+      tags:
+        - 电脑管家
+      operationId: listCleanupQuarantine
+      summary: 列出本地隔离回执，含原路径与隔离位置
+      responses:
+        '200':
+          description: 列出本地隔离回执，含原路径与隔离位置
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - receipts
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      receipts:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            - receiptId
+                            - originalPath
+                            - quarantinePath
+                            - sizeBytes
+                          properties:
+                            receiptId:
+                              type: string
+                              format: uuid
+                            originalPath:
+                              type: string
+                            quarantinePath:
+                              type: string
+                            sizeBytes:
+                              type: integer
+                  - $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/cleaner/reveal:
+    post:
+      tags:
+        - 电脑管家
+      operationId: revealCleanupQuarantine
+      summary: 在资源管理器中定位回执项，不启动文件
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - receiptId
+              properties:
+                receiptId:
+                  type: string
+                  format: uuid
+              additionalProperties: false
+      responses:
+        '200':
+          description: 在资源管理器中定位回执项，不启动文件
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/cleaner/restore:
+    post:
+      tags:
+        - 电脑管家
+      operationId: restoreCleanupQuarantine
+      summary: 核对身份后恢复至原位；拒绝覆盖
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - receiptId
+                - confirmed
+              properties:
+                receiptId:
+                  type: string
+                  format: uuid
+                confirmed:
+                  type: boolean
+                  const: true
+              additionalProperties: false
+      responses:
+        '200':
+          description: 核对身份后恢复至原位；拒绝覆盖
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/organizer/disclosure:
+    post:
+      tags:
+        - 电脑管家
+      operationId: previewOrganizerDisclosure
+      summary: 本地生成外发预览与接收方，尚不调用模型
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rootDir
+              properties:
+                rootDir:
+                  type: string
+                instruction:
+                  type: string
+                  maxLength: 4000
+                inspectDocs:
+                  type: boolean
+              additionalProperties: false
+      responses:
+        '200':
+          description: 本地生成外发预览与接收方，尚不调用模型
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required:
+                      - ok
+                      - disclosure
+                    properties:
+                      ok:
+                        type: boolean
+                        const: true
+                      disclosure:
+                        $ref: '#/components/schemas/OrganizerDisclosure'
+                  - $ref: '#/components/schemas/FailureResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJson'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+  /dsh-pet-7340/manager/files/large:
+    post:
+      tags:
+        - 电脑管家
+      operationId: listManagerLargeFiles
+      summary: 指定本机根的有界大文件候选；不签发基线或文件操作权限
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rootDir
+              properties:
+                rootDir:
+                  type: string
+                  minLength: 1
+                  maxLength: 2048
+                minBytes:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+                  default: 52428800
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                  default: 20
+              additionalProperties: false
+      responses:
+        '200':
+          description: 指定本机根的有界大文件候选；不签发基线或文件操作权限
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - ok
+                  - backend
+                  - coverage
+                  - partial
+                  - explanation
+                  - items
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  backend:
+                    type: string
+                    enum:
+                      - cli
+                      - http
+                      - native
+                  coverage:
+                    $ref: '#/components/schemas/DiscoveryCoverage'
+                  partial:
+                    type: boolean
+                  explanation:
+                    type: string
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - relativePath
+                        - sizeBytes
+                        - modifiedAt
+                      properties:
+                        relativePath:
+                          type: string
+                        sizeBytes:
+                          type: integer
+                        modifiedAt:
+                          type: string
+        '400':
+          description: 缺少有效本机根或阈值、条数非法。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailureResponse'
+        '403':
+          $ref: '#/components/responses/StandaloneDenied'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: 请求体过大。
+      security:
+        - StandaloneToken: []
+        - StandaloneSession: []
+
 components:
+  securitySchemes:
+    StandaloneToken:
+      type: apiKey
+      in: header
+      name: X-DSH-Pet-Token
+      description: 独立模式的本机能力令牌；DSH 托管模式使用宿主访问控制。
+    StandaloneSession:
+      type: apiKey
+      in: cookie
+      name: dsh_pet_token
+      description: 独立控制台的同源 HttpOnly 会话 cookie。
   parameters:
     PetIdQuery:
       name: pet
@@ -3423,6 +5493,24 @@ components:
       example: todo-mfh2k1-1
 
   responses:
+    StandaloneDenied:
+      description: 独立模式：缺少当前进程令牌、Host 或来源不匹配。
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+    InvalidJson:
+      description: '请求体不是合法 JSON 对象：`400` + `{ "ok": false, "reason": "invalid-json", "message": "..." }`'
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/FailureResponse"
+
     MethodNotAllowed:
       description: '该方法不被支持：`405` + `{ "ok": false, "reason": "method-not-allowed", "message": "..." }`'
       content:
@@ -4812,4 +6900,926 @@ components:
           type: integer
           description: 删掉的条数；0 = 本来就没有（幂等）
 
+    PublicManagerConfig:
+      type: object
+      required: [monitor, everything, ai, safety]
+      properties:
+        monitor:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            intervalMs: { type: integer }
+            cpuEnabled: { type: boolean }
+            memoryEnabled: { type: boolean }
+            diskEnabled: { type: boolean }
+            networkEnabled: { type: boolean }
+            temperatureEnabled: { type: boolean }
+            petLinkageEnabled: { type: boolean }
+            cooldownMs: { type: integer }
+            thresholds:
+              type: object
+              properties:
+                cpuPercent: { type: number }
+                memoryPercent: { type: number }
+                diskUsedPercent: { type: number }
+                tempCelsius: { type: number }
+        everything:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            mode: { type: string, enum: [auto, http, cli, native] }
+            cliPath: { type: string }
+            httpUrl: { type: string }
+            timeoutMs: { type: integer }
+        ai:
+          type: object
+          description: 对外脱敏视图，不含 apiKey 明文，仅暴露 hasApiKey 状态
+          properties:
+            mode: { type: string, enum: [inherit, custom] }
+            protocol: { type: string, enum: [openai-compatible, anthropic] }
+            baseUrl: { type: string }
+            model: { type: string }
+            hasApiKey: { type: boolean }
+        safety:
+          type: object
+          properties:
+            useRecycleBin: { type: boolean }
+            extraProtectedPaths:
+              type: array
+              items: { type: string }
+            maxCleanupItems: { type: integer }
 
+    ManagerConfigPatch:
+      type: object
+      description: '局部配置补丁；`ai.apiKey` 省略或为空串时保留旧值，仅 `ai.clearApiKey: true` 时清空'
+      properties:
+        monitor: { type: object }
+        everything: { type: object }
+        ai: { type: object }
+        safety: { type: object }
+
+    ManagerConfigResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        config:
+          $ref: "#/components/schemas/PublicManagerConfig"
+        reason: { type: string }
+        message: { type: string }
+
+    ManagerHealthResponse:
+      type: object
+      required:
+        - ok
+        - report
+      properties:
+        ok:
+          type: boolean
+          const: true
+        report:
+          type: object
+          required:
+            - score
+            - checkedCount
+            - grade
+            - headline
+            - issueCount
+            - checkedAtMs
+            - items
+          properties:
+            score:
+              type:
+                - integer
+                - 'null'
+              minimum: 0
+              maximum: 100
+            checkedCount:
+              type: integer
+            grade:
+              type: string
+              enum:
+                - excellent
+                - good
+                - attention
+                - warning
+                - unknown
+            headline:
+              type: string
+            issueCount:
+              type: integer
+            checkedAtMs:
+              type: integer
+            items:
+              type: array
+              items:
+                type: object
+                required:
+                  - category
+                  - title
+                  - status
+                  - maxDeduction
+                  - deduction
+                  - summary
+                properties:
+                  category:
+                    type: string
+                    enum:
+                      - cpu
+                      - memory
+                      - disk
+                      - temperature
+                      - junk
+                      - startup
+                      - contextMenu
+                  title:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                      - ok
+                      - warning
+                      - critical
+                      - skipped
+                  maxDeduction:
+                    type: number
+                  deduction:
+                    type: number
+                  summary:
+                    type: string
+                  suggestion:
+                    type: object
+
+    ManagerSkillsResponse:
+      type: object
+      required: [ok, skills]
+      properties:
+        ok: { type: boolean }
+        skills:
+          type: array
+          items: { type: object }
+
+    ManagerMonitorResponse:
+      type: object
+      required: [ok, latest, history, options]
+      properties:
+        ok: { type: boolean }
+        latest:
+          type: [object, "null"]
+        history:
+          type: array
+          items: { type: object }
+        options: { type: object }
+
+    ManagerCleanerScanResponse:
+      type: object
+      required:
+        - ok
+        - scanId
+        - report
+        - hotspots
+      properties:
+        ok:
+          type: boolean
+          const: true
+        scanId:
+          type: string
+          format: uuid
+        report:
+          type: object
+        hotspots:
+          anyOf:
+            - type: object
+            - type: 'null'
+
+    ManagerCleanerHotspotsResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        hotspots: { type: object }
+        reason: { type: string }
+        message: { type: string }
+
+    ManagerCleanerInspectResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        bucket: { type: object }
+        totalMatched: { type: integer }
+        totalMatchedBytes: { type: integer }
+        returnedCount: { type: integer }
+        offset: { type: integer }
+        extBreakdown:
+          type: array
+          items: { type: object }
+        items:
+          type: array
+          items: { type: object }
+        reason: { type: string }
+        message: { type: string }
+
+    ManagerCleanerAgentJobResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        job: { type: object }
+        reason: { type: string }
+        message: { type: string }
+
+    ManagerCleanerPlanResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        plan: { type: object }
+        reason: { type: string }
+        message: { type: string }
+
+    ManagerCleanerExecuteResponse:
+      type: object
+      required:
+        - ok
+        - result
+      properties:
+        ok:
+          type: boolean
+          const: true
+        result:
+          type: object
+          required:
+            - quarantinedBytes
+            - succeededCount
+            - skippedCount
+            - failedCount
+            - recycledBytes
+            - items
+            - errors
+          properties:
+            quarantinedBytes:
+              type: integer
+            succeededCount:
+              type: integer
+            skippedCount:
+              type: integer
+            failedCount:
+              type: integer
+            recycledBytes:
+              type: integer
+            items:
+              type: array
+              items:
+                type: object
+                required:
+                  - path
+                  - status
+                  - recycledBytes
+                properties:
+                  path:
+                    type: string
+                  status:
+                    type: string
+                  receiptId:
+                    type: string
+                    format: uuid
+                  recycledBytes:
+                    type: integer
+                  message:
+                    type: string
+            errors:
+              type: array
+              items:
+                type: object
+                required:
+                  - path
+                  - message
+                properties:
+                  path:
+                    type: string
+                  message:
+                    type: string
+
+    ManagerFileSearchResponse:
+      type: object
+      required:
+        - ok
+        - mode
+        - items
+        - totalResults
+        - coverage
+      properties:
+        ok:
+          type: boolean
+          const: true
+        mode:
+          type: string
+          enum:
+            - native
+            - cli
+            - http
+        items:
+          type: array
+          items:
+            type: object
+        totalResults:
+          type: integer
+        coverage:
+          $ref: '#/components/schemas/DiscoveryCoverage'
+        fallbackReason:
+          type: string
+
+    ManagerOrganizerScanResponse:
+      type: object
+      required: [ok, summary, docs]
+      properties:
+        ok: { type: boolean }
+        summary: { type: object }
+        docs:
+          type: array
+          items: { type: object }
+
+    ManagerOrganizerPlanResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        plan: { type: object }
+        reason: { type: string }
+        message: { type: string }
+
+    ManagerOrganizerExecuteResponse:
+      type: object
+      required: [ok, result]
+      properties:
+        ok: { type: boolean }
+        result: { type: object }
+        batchId: { type: string }
+
+    ManagerUndoLogsResponse:
+      type: object
+      required: [ok, batches]
+      properties:
+        ok: { type: boolean }
+        batches:
+          type: array
+          items: { type: object }
+
+    ManagerListResponse:
+      type: object
+      required: [ok, items]
+      properties:
+        ok: { type: boolean }
+        items:
+          type: array
+          items: { type: object }
+
+    ManagerToggleRequest:
+      type: object
+      required:
+        - id
+        - enabled
+        - revision
+        - confirmed
+      properties:
+        id:
+          type: string
+        enabled:
+          type: boolean
+        revision:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        confirmed:
+          type: boolean
+          const: true
+      additionalProperties: false
+
+    ManagerControlActionResult:
+      type: object
+      required: [ok, message]
+      properties:
+        ok: { type: boolean }
+        message: { type: string }
+        code: { type: string }
+        requiresAdmin: { type: boolean }
+
+    ManagerFocusResponse:
+      type: object
+      required: [ok, config]
+      properties:
+        ok: { type: boolean }
+        config: { type: object }
+        snapshot: { type: object }
+
+    ManagerGenericOkResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        status: { type: object }
+        result: { type: object }
+
+    DiscoveryCoverage:
+      type: object
+      required:
+        - source
+        - visited
+        - metadataReads
+        - readBytes
+        - truncated
+        - reasons
+      properties:
+        source:
+          type: string
+          enum:
+            - native
+            - cli
+            - http
+        visited:
+          type: integer
+        metadataReads:
+          type: integer
+        readBytes:
+          type: integer
+        truncated:
+          type: boolean
+        reasons:
+          type: array
+          items:
+            type: string
+    SpaceBaseline:
+      type: object
+      required:
+        - baselineId
+        - startedAtMs
+        - checkedAtMs
+        - totalBytes
+        - fileCount
+        - directoryCount
+        - visitedEntries
+        - skippedEntries
+        - truncated
+        - reasons
+        - largeFiles
+        - groups
+      properties:
+        baselineId:
+          type: string
+          format: uuid
+        directoryId:
+          type: string
+        startedAtMs:
+          type: integer
+        checkedAtMs:
+          type: integer
+        totalBytes:
+          type: integer
+        fileCount:
+          type: integer
+        directoryCount:
+          type: integer
+        visitedEntries:
+          type: integer
+        skippedEntries:
+          type: integer
+        truncated:
+          type: boolean
+        reasons:
+          type: array
+          items:
+            type: string
+        largeFiles:
+          type: array
+          items:
+            type: object
+            required:
+              - relativePath
+              - sizeBytes
+              - modifiedAtMs
+            properties:
+              relativePath:
+                type: string
+              sizeBytes:
+                type: integer
+              modifiedAtMs:
+                type: number
+              revision:
+                type: string
+        groups:
+          type: array
+          items:
+            type: object
+            required:
+              - name
+              - bytes
+            properties:
+              name:
+                type: string
+              bytes:
+                type: integer
+        purposes:
+          type: array
+          items:
+            type: object
+            required:
+              - kind
+              - label
+              - bytes
+              - fileCount
+              - evidence
+            properties:
+              kind:
+                type: string
+                enum:
+                  - recording
+                  - installer
+                  - model
+                  - virtual-disk
+                  - dev-cache
+                  - database
+                  - video
+                  - unknown
+              label:
+                type: string
+              bytes:
+                type: integer
+              fileCount:
+                type: integer
+              evidence:
+                type: array
+                items:
+                  type: string
+    SpaceSnapshot:
+      type: object
+      required:
+        - roots
+        - volume
+        - targetGb
+        - safeBytes
+        - shortfallBytes
+        - explanation
+        - scanCount
+        - selectedVolumeId
+        - volumes
+        - verifiedFreedBytes
+        - potentialBytes
+        - recentGrowth
+      properties:
+        roots:
+          type: array
+          items:
+            type: object
+            required:
+              - rootId
+              - rootDir
+              - ignored
+              - baseline
+              - freshness
+              - expiresAtMs
+              - deltaBytes
+              - explanation
+              - volumeId
+              - purposes
+            properties:
+              rootId:
+                type: string
+                format: uuid
+              rootDir:
+                type: string
+              ignored:
+                type: boolean
+              baseline:
+                anyOf:
+                  - $ref: '#/components/schemas/SpaceBaseline'
+                  - type: 'null'
+              freshness:
+                type: string
+                enum:
+                  - fresh
+                  - dirty
+                  - expired
+                  - offline
+                  - unwatched
+                  - partial
+                  - scanning
+                  - ignored
+                  - empty
+              expiresAtMs:
+                anyOf:
+                  - type: integer
+                  - type: 'null'
+              deltaBytes:
+                anyOf:
+                  - type: integer
+                  - type: 'null'
+              explanation:
+                type: string
+              volumeId:
+                anyOf:
+                  - type: string
+                    description: 来自 snapshot.volumes[].volumeId 的不透明标识。
+                  - type: 'null'
+              purposes:
+                type: array
+                items:
+                  type: object
+                  required:
+                    - kind
+                    - label
+                    - bytes
+                    - fileCount
+                    - evidence
+                  properties:
+                    kind:
+                      type: string
+                      enum:
+                        - recording
+                        - installer
+                        - model
+                        - virtual-disk
+                        - dev-cache
+                        - database
+                        - video
+                        - unknown
+                    label:
+                      type: string
+                    bytes:
+                      type: integer
+                    fileCount:
+                      type: integer
+                    evidence:
+                      type: array
+                      items:
+                        type: string
+              previousCheckedAtMs:
+                type: integer
+        volume:
+          anyOf:
+            - type: object
+              required:
+                - path
+                - totalBytes
+                - freeBytes
+                - checkedAtMs
+              properties:
+                path:
+                  type: string
+                totalBytes:
+                  type: integer
+                freeBytes:
+                  type: integer
+                checkedAtMs:
+                  type: integer
+            - type: 'null'
+        targetGb:
+          type: number
+        safeBytes:
+          type: integer
+        shortfallBytes:
+          type: integer
+        explanation:
+          type: string
+        scanCount:
+          type: integer
+        selectedVolumeId:
+          type: string
+          description: 来自 snapshot.volumes[].volumeId 的不透明标识。
+        volumes:
+          type: array
+          items:
+            type: object
+            required:
+              - volumeId
+              - label
+              - capacity
+              - rootIds
+              - verifiedFreedBytes
+              - potentialBytes
+            properties:
+              volumeId:
+                type: string
+                description: 来自 snapshot.volumes[].volumeId 的不透明标识。
+              label:
+                type: string
+              capacity:
+                anyOf:
+                  - type: object
+                    required:
+                      - path
+                      - totalBytes
+                      - freeBytes
+                      - checkedAtMs
+                    properties:
+                      path:
+                        type: string
+                      totalBytes:
+                        type: integer
+                      freeBytes:
+                        type: integer
+                      checkedAtMs:
+                        type: integer
+                  - type: 'null'
+              rootIds:
+                type: array
+                items:
+                  type: string
+                  format: uuid
+              verifiedFreedBytes:
+                type: integer
+              potentialBytes:
+                anyOf:
+                  - type: integer
+                  - type: 'null'
+        verifiedFreedBytes:
+          type: integer
+          description: 已证实释放。内置隔离和归档均不计入。
+        potentialBytes:
+          anyOf:
+            - type: integer
+            - type: 'null'
+          description: 服务端核实的条件性候选逻辑字节数；未知为 null。
+        recentGrowth:
+          type: array
+          items:
+            type: object
+            required:
+              - rootId
+              - fromMs
+              - toMs
+              - deltaBytes
+            properties:
+              rootId:
+                type: string
+                format: uuid
+              fromMs:
+                type: integer
+              toMs:
+                type: integer
+              deltaBytes:
+                type: integer
+                exclusiveMinimum: 0
+    SpaceArchivePreview:
+      type: object
+      required:
+        - previewId
+        - expiresAtMs
+        - sourceRelativePath
+        - destinationRootDir
+        - destinationName
+        - crossVolume
+        - bytes
+        - freeBytes
+        - reserveBytes
+        - maxBytes
+        - releasedBytes
+      properties:
+        previewId:
+          type: string
+          format: uuid
+        expiresAtMs:
+          type: integer
+        sourceRelativePath:
+          type: string
+        destinationRootDir:
+          type: string
+        destinationName:
+          type: string
+        crossVolume:
+          type: boolean
+        bytes:
+          type: integer
+        freeBytes:
+          type: integer
+        reserveBytes:
+          type: integer
+        maxBytes:
+          type: integer
+        releasedBytes:
+          type: integer
+          const: 0
+    SpaceArchiveReceipt:
+      type: object
+      required:
+        - previewId
+        - sha256
+        - copiedBytes
+        - sourceRetained
+        - releasedBytes
+        - destinationName
+        - destinationRootDir
+        - crossVolume
+        - message
+      properties:
+        previewId:
+          type: string
+          format: uuid
+        sha256:
+          type: string
+        copiedBytes:
+          type: integer
+        sourceRetained:
+          type: boolean
+          const: true
+        releasedBytes:
+          type: integer
+          const: 0
+        destinationName:
+          type: string
+        destinationRootDir:
+          type: string
+        crossVolume:
+          type: boolean
+        message:
+          type: string
+    CleanupPreview:
+      type: object
+      required:
+        - action
+        - scanId
+        - planId
+        - expiresAtMs
+        - candidates
+        - candidateBytes
+        - skippedCount
+        - truncatedRemainingCount
+      properties:
+        action:
+          type: string
+          enum:
+            - quarantine
+            - recycle
+        scanId:
+          type: string
+          format: uuid
+        planId:
+          type: string
+          format: uuid
+        expiresAtMs:
+          type: integer
+        candidates:
+          type: array
+          items:
+            type: object
+            required:
+              - path
+              - sizeBytes
+            properties:
+              path:
+                type: string
+              sizeBytes:
+                type: integer
+        candidateBytes:
+          type: integer
+        skippedCount:
+          type: integer
+        truncatedRemainingCount:
+          type: integer
+    OrganizerDisclosure:
+      type: object
+      required:
+        - disclosureId
+        - recipient
+        - preview
+        - expiresAtMs
+      properties:
+        disclosureId:
+          type: string
+          format: uuid
+        recipient:
+          type: string
+        preview:
+          type: string
+        expiresAtMs:
+          type: integer
+    CleanupAdvisoryFile:
+      type: object
+      required:
+        - path
+        - category
+        - sizeBytes
+        - modifiedAt
+        - source
+      properties:
+        path:
+          type: string
+        category:
+          type: string
+          enum:
+            - temp
+            - browser-cache
+            - dev-cache
+            - logs
+            - large-files
+            - duplicates
+        sizeBytes:
+          type: number
+          minimum: 0
+        modifiedAt:
+          type: string
+        source:
+          type: string
+        duplicateGroupId:
+          type: string
+        isDirectory:
+          type: boolean

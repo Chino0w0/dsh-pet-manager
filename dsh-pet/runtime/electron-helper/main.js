@@ -49,6 +49,7 @@ const { createDpi } = require('./main/dpi.js');
 const { createBridge } = require('./main/bridge.js');
 const { createTray } = require('./main/tray.js');
 const { createWindows } = require('./main/windows.js');
+const { createManagerWindow } = require('./main/manager-window.js');
 const { registerIpc } = require('./main/ipc.js');
 const { createDisplaySync } = require('./main/displays.js');
 const { dshHomeDir, resolveUserDataDir } = require('./main/user-data.js');
@@ -223,7 +224,17 @@ const petWindows = createWindows({
   topmostLevel,
   taskbarWatchdogEnabled: taskbarWatchdogEnabledFromEnv(process.env.DSH_PET_TASKBAR_WATCHDOG),
 });
-/** 托盘：显示开关与退出入口。 */
+/** 原生无边框「电脑管家」窗口：按需懒创建、关闭即销毁释放内存（仅 standalone 形态使用）。 */
+const managerWindow = createManagerWindow({
+  BrowserWindow,
+  ipcMain,
+  screen,
+  shell,
+  helperDir: __dirname,
+  defaultOrigin: ORIGIN,
+});
+
+/** 托盘：显示开关、原生电脑管家入口与退出入口。 */
 const tray = createTray({
   app,
   Tray,
@@ -236,6 +247,7 @@ const tray = createTray({
   petRoute: PET_ROUTE,
   platform: TRAY_PLATFORM,
   helperDir: __dirname,
+  onOpenManager: OPEN_TARGET === 'standalone' ? () => managerWindow.open(ORIGIN, 'manager') : undefined,
 });
 
 /**
@@ -301,7 +313,7 @@ app.whenReady().then(() => {
   powerMonitor.on('resume', reassertTaskbar);
   powerMonitor.on('unlock-screen', reassertTaskbar);
 
-  registerIpc({ ipcMain, petWindows, shell, openTarget: OPEN_TARGET, petRoute: PET_ROUTE });
+  registerIpc({ ipcMain, petWindows, managerWindow, shell, openTarget: OPEN_TARGET, petRoute: PET_ROUTE });
   createDisplaySync({ screen, petWindows, dpi });
 
   // 冒烟自检（默认关闭）：DSH_PET_SMOKE=1 时延时截图到 DSH_PET_SMOKE_OUT 后退出，
@@ -319,6 +331,7 @@ app.whenReady().then(() => {
 // 退出时销毁托盘图标：不销毁会在 Windows 通知区留下「幽灵图标」（鼠标划过才消失）。
 // 宿主改 display 时是 SIGTERM/SIGKILL 硬杀，Windows 上拦不到，所以这条只覆盖优雅退出。
 app.on('before-quit', () => {
+  managerWindow.destroy();
   petWindows.stopTaskbarWatchdog();
   if (!tray.exists()) return;
   try {

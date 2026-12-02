@@ -44,6 +44,7 @@ export interface ScriptConsts {
  */
 export function coreScript(routePath: string, consts: ScriptConsts): string {
   return `
+const INITIAL_SEARCH = typeof location !== 'undefined' && typeof location.search === 'string' ? location.search : '';
 const TOKEN = new URLSearchParams(location.hash.slice(1)).get('token') || '';
 history.replaceState(null, '', location.pathname);
 const API = ${JSON.stringify(routePath)};
