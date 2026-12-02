@@ -206,7 +206,9 @@ export async function syncConfig(): Promise<MergedConfig | null> {
   try {
     const response = await fetch(ROUTE_PATH + '/config', { method: 'POST' });
     if (!response.ok) return null;
-    return (await response.json()) as MergedConfig;
+    // 同步写盘失败也可能是 HTTP 200；只有成品配置才能交给容器与表单刷新。
+    const merged = (await response.json()) as (MergedConfig & { ok?: unknown }) | null;
+    return merged && merged.ok !== false && Array.isArray(merged.main?.pets) ? merged : null;
   } catch {
     return null;
   }
