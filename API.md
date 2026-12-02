@@ -5,7 +5,7 @@ dsh-pet 的宿主半侧向 DSH 自己的 Web 服务注册了**一条前缀路由
 完整契约——参数、响应体、字段含义、错误码与示例——见根目录的 [`openapi.yaml`](openapi.yaml)。
 
 - **基址**：`http://127.0.0.1:<port>/dsh-pet-7340`，`<port>` 是 DSH Web 服务实际监听的端口
-- **只监听 127.0.0.1，且没有鉴权**：任何能访问本机该端口的进程都能调用，请勿转发到公网
+- **访问边界**：DSH 由宿主决定访问权限。独立模式检查回环 Host 与来源，写操作及 `manager`、`chat`、`whisper` 敏感读取需要进程令牌或控制台会话 cookie。请勿转发到公网。
 
 ---
 
@@ -47,7 +47,7 @@ dsh-pet 的宿主半侧向 DSH 自己的 Web 服务注册了**一条前缀路由
 | `POST /dsh-pet-7340/whisper?pet=`      | 让桌宠**生成**一句碎碎念（走当前模型）；响应带 `text`（配图时另有 `image`），同时照旧写进气泡                                                                                                                                                            |
 | `POST /dsh-pet-7340/broadcast?pet=`    | **第三方投喂**（需锁）：把外部给定的文本写进气泡（不生成，只搬运）；配图（`image` 池内名 / `url` 自带地址）、时长、动画联动、是否念（`speak`，缺省不念）可选                                                                                             |
 | `POST /dsh-pet-7340/bubble/clear?pet=` | **清空气泡**（需锁）：提前收起说话气泡（只动气泡，不动动画）                                                                                                                                                                                             |
-| `POST /dsh-pet-7340/chat?pet=`         | 对桌宠说一句话并生成回复，同时写入对话记忆；响应带 `text`（配图时另有 `image`），同时照旧写进气泡。可选 `attachment`（`mediaType` + base64）随本轮送一张图：图片**记进记忆**（存附件引用，不存本体），但只影响这一轮、不进气泡；不传时行为与旧版逐字一致。配置 `chatAnimationEnabled` 时回复可带 `[动作:名称]`，采纳后与 `/anim` 同链路点播 |
+| `POST /dsh-pet-7340/chat?pet=`         | 普通聊天生成并记录问答；只读管家回合返回 `ephemeral:true`，不写入对话记忆；响应带 `text`（配图时另有 `image`），同时照旧写进气泡。可选 `attachment`（`mediaType` + base64）随本轮送一张图：图片**记进记忆**（存附件引用，不存本体），但只影响这一轮、不进气泡；不传时行为与旧版逐字一致。配置 `chatAnimationEnabled` 时回复可带 `[动作:名称]`，采纳后与 `/anim` 同链路点播 |
 | `DELETE /dsh-pet-7340/chat?pet=`       | **删除对话记忆**：带 `?ts=`（可重复，取自 `GET /chat` 的 `messages[].ts`）只删这些轮——一轮两条共享 `ts`，成对删；不带 `ts` 清空整只。响应 `{ ok: true, removed }`，删空后不留空对象                                                                      |
 | `GET /dsh-pet-7340/chat/memory`        | 列出**已删宠物**残留的对话历史（宠物删了但历史还在，`GET /chat` 读不到）；只给条数与最后时间                                                                                                                                                             |
 | `DELETE /dsh-pet-7340/chat/memory`     | 一次清空这些残留历史                                                                                                                                                                                                                                     |
@@ -129,6 +129,84 @@ dsh-pet 的宿主半侧向 DSH 自己的 Web 服务注册了**一条前缀路由
 | `PATCH /dsh-pet-7340/todos/{id}`  | 修改一条：`{ text?, dueAt?, done? }` 至少给一个              |
 | `DELETE /dsh-pet-7340/todos/{id}` | 删除一条（幂等，回 `removed` 条数）                          |
 
+## 十一、电脑管家
+
+完整前缀规范共 88 条路径、100 个操作（不含 standalone 根端点）。下表路径相对于 `/dsh-pet-7340/manager`。管家有 42 条路径、44 个 HTTP 操作：`config` 与 `focus` 各有两个方法，其余路径各一个。该计数不含共享的 `POST /dsh-pet-7340/chat` 或 standalone 根路由。独立模式的整个管家前缀（含 GET）均需要 `X-DSH-Pet-Token` 或已认证控制台的 HttpOnly 会话 cookie；DSH 托管模式使用宿主的访问控制。不要将令牌贴进聊天、日志或文档。
+
+### 空间账本与归档
+
+| 方法与相对路径 | 请求与结果 |
+| --- | --- |
+| `GET /space` | 读 `{ok,snapshot}`：卷容量和授权根基线，不因打开页面或聊天而遍历目录。 |
+| `POST /space/baseline` | `{rootDir,authorized:true}` 为指定根建立有界基线。 |
+| `POST /space/refresh` | `{rootId}` 核对；仍新鲜则复用基线。 |
+| `POST /space/cancel` | `{rootId}` 请求停止该根在途测量。 |
+| `POST /space/ignore` | `{rootId,ignored}` 更改关注偏好，不移除目录。 |
+| `POST /space/target` | `{targetGb,volumeId?}` 设置该卷的十进制 GB 目标，返回快照；不是写文件的授权。 |
+| `POST /space/archive/preview` | `{rootId,baselineId,row,destinationRootId}`：1 起始行号；返回副本成本、目标卷信息与限时 `previewId`。 |
+| `POST /space/archive/execute` | `{previewId,confirmed:true}`：校验并排他发布副本；回执含 `sha256,copiedBytes,sourceRetained,releasedBytes`。 |
+| `POST /space/archive/cancel` | `{previewId}` 作废预览或取消该次在途复制。 |
+
+### 分类审查、预演与恢复
+
+| 方法与相对路径 | 请求与结果 |
+| --- | --- |
+| `POST /cleaner/scan` | 只读分类发现，返回 `{scanId,report,hotspots}`；大文件与重复文件分析限所选根。 |
+| `GET /cleaner/hotspots` | 读取最近扫描聚合的目录桶；总量不是释放量。 |
+| `POST /cleaner/inspect` | 用 `bucketId` 或 `dirPrefix` 在该快照中筛选和分页。 |
+| `POST /cleaner/ai-plan` | 单次 `consentToModel:true` 后同步审查，返回 `plan`，不执行。 |
+| `POST /cleaner/agent/start` | 单次 `consentToModel:true` 后启动有界的分步审查，返回 `job`。 |
+| `GET /cleaner/agent/status` | 按 `jobId` 读取该次审查的状态与步骤。 |
+| `POST /cleaner/preview` | `{scanId,paths?,bucketIds?,bucketAgeFilters?}`；至少选择一路，返回 `plan` 的候选、跳过数、到期时间、`action`、`planId`。 |
+| `POST /cleaner/execute` | `{scanId,planId,confirmed:true,action}`；须与本次预览一致，单次消费。内置动作显式传 `quarantine`。 |
+| `GET /cleaner/quarantine` | 列出隔离 `receipts`，含原位置、隔离位置、回执 ID 和大小。 |
+| `POST /cleaner/reveal` | `{receiptId}`：只在资源管理器选中隔离位置，不启动文件。 |
+| `POST /cleaner/restore` | `{receiptId,confirmed:true}`：核对身份并恢复到原位置，冲突时不覆盖。 |
+
+### 目录检索与文件整理
+
+| 方法与相对路径 | 请求与结果 |
+| --- | --- |
+| `GET /files/everything-status` | `?dir=` 在所选根做探测；缺根时不探测，不证明索引可用。 |
+| `POST /files/large` | `{rootDir,minBytes?,limit?}`：默认 50 MiB、20 项（最多 100）。返回 `backend,coverage,partial,explanation,items:[{relativePath,sizeBytes,modifiedAt}]`；不是执行或打开文件的授权。非法参数 400，GET 405。 |
+| `GET /files/search` | `?dir=<本机目录>&q=<关键词>&limit=<数量>`；`dir` 必填，返回 `mode,coverage,items,totalResults` 和可选的 `fallbackReason`。 |
+| `POST /organizer/scan` | `{rootDir,inspectDocs?,maxFiles?}`：本地目录画像；默认不采样文档内容。 |
+| `POST /organizer/disclosure` | `{rootDir,instruction?,inspectDocs?}` → `{ok:true,disclosure:{disclosureId,recipient,preview,expiresAtMs}}`；仅预览。 |
+| `POST /organizer/ai-plan` | `{disclosureId,consentToModel:true}`：一次性发送已预览内容，返回整理计划。 |
+| `POST /organizer/execute` | `{rootDir,plan,dryRun:true}` 先预演；真实执行须另行同意，可能返回 `batchId`。 |
+| `GET /organizer/undo-logs` | 读可用的撤销批次，支持 `limit`。 |
+| `POST /organizer/rollback` | `{batchId,dryRun?,conflictStrategy?}`；先显式预演，真实回滚须核对逐项结果与冲突。 |
+
+### 配置、体检与系统控制
+
+| 方法与相对路径 | 请求与结果 |
+| --- | --- |
+| `GET /config` | 读取脱敏配置，只展示密钥是否已配置。 |
+| `PUT /config` | 合并受支持的配置补丁；改变偏好不授权对文件的操作。 |
+| `GET /health` | 查看带采样时间的体检报告；查看 `checkedCount`，无有效计分证据时 `score:null,grade:"unknown"`。 |
+| `GET /monitor` | 最近采样、历史和指标开关；`refresh=1` 请求采样。 |
+| `GET /skills` | 列出内置或用户覆盖的技能摘要。 |
+| `GET /processes` | 按 `sortBy`、`limit`、`search` 读本机进程和保护标记。 |
+| `POST /processes/terminate` | `{pid}` 请求终止特定进程；可能损失未保存数据，保护目标拒绝。 |
+| `POST /processes/locate` | `{exePath}` 在文件管理器定位，不执行该程序。 |
+| `GET /startup` | 读取登录启动项的来源、命令、位置和预览修订；不完整返回 503。 |
+| `POST /startup/toggle` | `{id,enabled,revision,confirmed:true}` 核对精确条目并切换；只读项不签发修订。 |
+| `GET /context-menu` | 读取经典菜单的场景、归属、命令、保护原因和可用修订；不完整返回 503。 |
+| `POST /context-menu/toggle` | 同样需要 `id,enabled,revision,confirmed:true`；只允许明确支持的 HKCU 第三方静态命令。 |
+| `POST /quick-action` | 按 `action` 调系统入口，例如 `open-storage-settings`、`open-apps-settings`；打开设置不清理、不卸载。 |
+| `GET /focus` | 读专注提醒配置及当前倒计时。 |
+| `PUT /focus` | 更新配置或执行 `start/pause/resume/reset/stop`。 |
+
+### 如何解释结果
+
+`selectedVolumeId` 标识当前展示卷；`volumes` 给出卷标签、容量/时间或 null、`rootIds`、已证实释放和条件候选字节。`volume` 保留当前卷容量。根含 `volumeId`（未知可为 null）和带证据的用途分组 `purposes`；`recentGrowth` 只列当前卷可对比的正增长区间并按增长量降序。`verifiedFreedBytes` 为已证实释放，目前为 0，`safeBytes` 为其兼容值；`potentialBytes:null` 是没有候选证据，不能当成 0，也不能用它抵扣已实现的目标。目标按卷独立。
+
+空间读取只观察授权根；`volume.checkedAtMs` 与目录 `baseline.checkedAtMs` 是两种时间。`visitedEntries`、`skippedEntries`、`truncated`、`reasons` 表示本次基线的覆盖；`deltaBytes:null` 表示没有可比较的变化量。`safeBytes` 和 `shortfallBytes` 不能从大文件榜单相加推导。归档成功保留原件，`releasedBytes` 为 0。隔离也是同卷改名，`quarantinedBytes` 不计为已释放的空间。
+
+清理预演不是执行。请核对 `action`、候选明细、跳过项及到期时间，再提交服务端给出的 ID；重新扫描、过期、重放、文件被替换都不能复用旧决定。模型审查只收该次认可的匿名统计和选填文字，模型不能新建可执行候选。整理披露则可能含相对路径或文档摘要；应展示 `recipient`、完整 `preview` 和到期时间，再决定是否外发。
+
+即使 HTTP 为 200，也要检查 `ok`、`reason` 或逐项结果。清理协议无效输入可回 400；独立模式未认证为 403；Windows 清单不完整为 503，不等于机器没有条目。恢复冲突时保留证据，不强制覆盖。
+
 ---
 
 ## state 详解
@@ -165,8 +243,7 @@ dsh-pet 的宿主半侧向 DSH 自己的 Web 服务注册了**一条前缀路由
 | `GET /`、`GET /health` | 服务与插件信息：名称、插件根与版本、监听端口、已运行秒数                                |
 | `POST /shutdown`       | 优雅停机：释放插件注册的 effect（停止桌面助手、清掉周期定时器）后关闭服务，进程退出码 0 |
 
-`/dsh-pet-7340` 下的端点形状不变，但三个依赖 DSH 的接口**明确降级**（结构化失败，不假装成功）：
-`POST /whisper`、`POST /chat` 回 `reason: 'provider-missing'`，`POST /balance` 回 `reason: 'unsupported'`。
+独立模式可使用已配置的模型；普通聊天未配置模型时明确失败。`POST /chat` 的管家回合返回 `{ok:true,text,ephemeral:true}`：只临时展示，不进入 `GET /chat` 历史与长期记忆。可以输入「查空间」「生成只读预览」或从空间页复制「解释选中项 根ID 基线ID #行号」。本地模板不依赖联网；可选的模型解读要先「预览外发摘要」，再用该回合的单次确认指令批准发送。
 
 ## 相关
 

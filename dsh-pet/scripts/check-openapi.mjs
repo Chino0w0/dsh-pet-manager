@@ -1,12 +1,13 @@
 /**
  * OpenAPI 文档校验，随发布链的 prepack 门禁运行：YAML 可解析、所有 $ref 都能解析到、
  * 路径/操作/响应符合 3.1 基本要求、文档里每条路径都真实存在于宿主半侧的路由实现里（防文档漂移）。
- * 只做静态比对，不起服务、不发请求，也不校验示例内容的语义。
+ * 解析路由源码，并用无真实系统能力的桩核对管家方法分派；不启动服务器，不向网络发请求。
  * 路径一律从本文件位置解析而非 CWD：文档在仓库根，本文件在 dsh-pet/scripts/。
  * 必须始终：任何一项失败都以非零退出码结束，坏文档不能进发布链。
  * @module dsh-pet/scripts/check-openapi
  */
 import { readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -114,6 +115,92 @@ for (const seg of implemented) {
   if (!documented.has(seg)) fail.push(`host 实现了 /${seg}，但文档里没有`);
 }
 ok.push(`路由对齐：${[...documented].sort().join(', ')}`);
+
+// 逐段精确比对，不能让一个已知的 manager 一级前缀替代所有嵌套路由。
+const managerPrefix = '/dsh-pet-7340/manager/';
+const managerSpec = Object.entries(doc.paths).filter(([path]) => path.startsWith(managerPrefix));
+const declaredRoutes = new Set(managerSpec.map(([path]) => path.slice('/dsh-pet-7340/'.length)));
+const managerImpl = new Set();
+const ts = require('typescript');
+for (const file of routeSources(ROUTES_DIR)) {
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  function visit(node) {
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+      ts.isIdentifier(node.left) &&
+      node.left.text === 'rest' &&
+      ts.isStringLiteral(node.right) &&
+      /^manager\/[a-z0-9/-]+$/.test(node.right.text)
+    )
+      managerImpl.add(node.right.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+}
+for (const path of managerImpl) if (!declaredRoutes.has(path)) fail.push('管家实现缺少文档：' + path);
+for (const path of declaredRoutes) if (!managerImpl.has(path)) fail.push('没有对应管家处理器：' + path);
+
+// 实际分发器只拿到惰性桩，不装配服务、不运行控制或扫描。最小合成请求可能被参数校验拒绝，
+// 但支持的方法不能返回 404/405；其他方法必须明确返回 405。共享前置闸门也通过这套契约测试。
+const managerMethods = Object.fromEntries(
+  managerSpec.map(([path, item]) => [
+    path.slice('/dsh-pet-7340/'.length),
+    Object.keys(item).filter((m) => METHODS.includes(m)),
+  ]),
+);
+const probe = spawnSync(
+  process.execPath,
+  [
+    '--experimental-strip-types',
+    '--import',
+    './scripts/test-register.mjs',
+    '--input-type=module',
+    '-e',
+    `
+    import { handleManagerRoutes } from "./src/host/routes/manager.ts";
+    const stub = new Proxy(() => ({}), { get: () => stub });
+    const deps = {manager:stub, log:{warn(){}}};
+    const manifest = ${JSON.stringify(managerMethods)};
+    for (const [rest, supported] of Object.entries(manifest)) for (const method of ${JSON.stringify(METHODS)}) {
+      const result = await handleManagerRoutes(deps, {rest,method:method.toUpperCase(),url:new URL("http://localhost/"+rest),body:"{}"});
+      const status = result?.status;
+      if (!status || (supported.includes(method) ? [404,405].includes(status) : status !== 405)) {
+        throw Error(method.toUpperCase()+" /"+rest+": unexpected status "+status);
+      }
+    }
+  `,
+  ],
+  { cwd: join(HERE, '..'), encoding: 'utf8', timeout: 20_000, windowsHide: true },
+);
+if (probe.error || probe.status !== 0)
+  fail.push('管家方法契约失败：' + (probe.stderr || probe.error?.message || probe.status));
+else
+  ok.push(
+    '管家具体路径/方法：' +
+      managerSpec.length +
+      ' 条 / ' +
+      Object.values(managerMethods).flat().length +
+      ' 个操作（隔离分发器验证）',
+  );
+
+// 人读接口表按同一范围计数；索引漏项、方法写错或多列未实现操作都应使发布门禁失败。
+const apiMarkdown = readFileSync(join(HERE, '..', '..', 'API.md'), 'utf8');
+const section = apiMarkdown.split('## 十一、电脑管家')[1]?.split('## state 详解')[0] ?? '';
+const humanMethods = new Set(
+  [...section.matchAll(/^\|\s*`(GET|POST|PUT|PATCH|DELETE) \/([a-z0-9/-]+)`\s*\|/gm)].map(
+    (match) => match[1] + ' manager/' + match[2],
+  ),
+);
+const schemaMethods = new Set(
+  Object.entries(managerMethods).flatMap(([route, methods]) => methods.map((m) => m.toUpperCase() + ' ' + route)),
+);
+for (const entry of schemaMethods) if (!humanMethods.has(entry)) fail.push('API.md 缺少：' + entry);
+for (const entry of humanMethods) if (!schemaMethods.has(entry)) fail.push('API.md 多列：' + entry);
+if (!section.includes(managerSpec.length + ' 条路径、' + schemaMethods.size + ' 个 HTTP 操作'))
+  fail.push('API.md 管家路径/操作计数过时');
+if (!section.includes(Object.keys(doc.paths).length + ' 条路径、' + ops + ' 个操作'))
+  fail.push('API.md 全前缀路径/操作计数过时');
 
 // 组件 schema 要么自带类型组合、要么引用别处，否则消费者无法据此生成代码。
 for (const [name, s] of Object.entries(doc.components.schemas)) {
