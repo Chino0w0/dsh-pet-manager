@@ -50,6 +50,9 @@ function selectTab(name) {
       if (title) title.textContent = cell.dataset.title;
     }
   }
+  if (name === 'manager' && typeof ensureManagerLoaded === 'function') {
+    void ensureManagerLoaded();
+  }
 }
 
 function wireTabs() {
@@ -129,9 +132,55 @@ async function loadAi() {
   }
 }
 
+function wireNativeWindowBar() {
+  const bridge = typeof window !== 'undefined' ? window.managerWindow : null;
+  if (!bridge || !bridge.isDesktopWindow) return;
+  const bar = byId('win-bar');
+  if (bar) bar.hidden = false;
+  const pinBtn = byId('win-pin');
+  const minBtn = byId('win-min');
+  const maxBtn = byId('win-max');
+  const closeBtn = byId('win-close');
+  if (pinBtn) pinBtn.addEventListener('click', () => bridge.togglePin());
+  if (minBtn) minBtn.addEventListener('click', () => bridge.minimize());
+  if (maxBtn) maxBtn.addEventListener('click', () => bridge.toggleMaximize());
+  if (closeBtn) closeBtn.addEventListener('click', () => bridge.close());
+  if (typeof bridge.onStateChange === 'function') {
+    bridge.onStateChange((winState) => {
+      if (!winState || typeof winState !== 'object') return;
+      if (pinBtn) {
+        const pinned = Boolean(winState.pinned);
+        pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+        pinBtn.textContent = pinned ? '已置顶' : '置顶';
+      }
+      if (maxBtn) {
+        const maximized = Boolean(winState.maximized);
+        maxBtn.setAttribute('aria-label', maximized ? '还原窗口' : '最大化');
+        maxBtn.setAttribute('title', maximized ? '还原窗口' : '最大化');
+      }
+    });
+  }
+  if (typeof bridge.onNavigateTab === 'function') {
+    bridge.onNavigateTab((tab) => {
+      if (tab === 'manager' || tab === 'chat' || tab === 'config') selectTab(tab);
+    });
+  }
+}
+
+function initialTabFromLocation() {
+  try {
+    const tab = new URLSearchParams(INITIAL_SEARCH).get('tab');
+    if (tab === 'manager' || tab === 'chat' || tab === 'config') return tab;
+  } catch {
+    /* 忽略异常查询串 */
+  }
+  return 'chat';
+}
+
 function boot() {
+  wireNativeWindowBar();
   wireTabs();
-  selectTab('chat');
+  selectTab(initialTabFromLocation());
   // 刷新后地址栏里的令牌已被清掉，此时靠首次访问换来的 HttpOnly cookie 继续；
   // cookie 也没了的时候，各面板自己的请求会失败并显示重新打开设置的提示。
   mountServiceSelect();

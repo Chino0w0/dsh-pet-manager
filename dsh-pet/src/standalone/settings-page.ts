@@ -22,6 +22,8 @@ import { avatarScript } from './settings-page/script/avatar.ts';
 import { bootScript } from './settings-page/script/boot.ts';
 import { coreScript } from './settings-page/script/core.ts';
 import { globalsScript } from './settings-page/script/globals.ts';
+import { slimmingScript } from './settings-page/script/manager-slimming.ts';
+import { managerScript } from './settings-page/script/manager.ts';
 import { modelPickerScript } from './settings-page/script/model-picker.ts';
 import { overlayScript } from './settings-page/script/overlay.ts';
 import { petCardScript } from './settings-page/script/pet-card.ts';
@@ -62,6 +64,8 @@ export const settingsScript = [
   globalsScript(),
   modelPickerScript(),
   aiScript(),
+  managerScript(),
+  slimmingScript(),
   bootScript(),
   'boot();',
   '})();',

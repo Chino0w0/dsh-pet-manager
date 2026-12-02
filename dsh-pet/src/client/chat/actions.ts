@@ -86,7 +86,12 @@ export function createSendActions(ports: ActionPorts): {
             return;
           }
           ports.patch({ draft: '', attachment: undefined });
-          await ports.reload(data.petId);
+          if (result.ephemeralText !== undefined) {
+            ports.patch({ localReply: { petId: data.petId, text: result.ephemeralText } });
+          } else {
+            ports.patch({ localReply: undefined });
+            await ports.reload(data.petId);
+          }
         } catch (error) {
           ports.fail(error);
         } finally {

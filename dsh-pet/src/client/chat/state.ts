@@ -129,6 +129,7 @@ export function createPetChatState(rt: ChatPanelRuntime): () => ChatPanelState {
       pickPet: (petId: string) => {
         patch({
           petId,
+          localReply: undefined,
           messages: [],
           selected: [],
           selecting: false,

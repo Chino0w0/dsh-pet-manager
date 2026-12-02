@@ -112,7 +112,7 @@ export function isQueueStale(queuedMs: number, nowMs: number, waitMs: number = S
 function withTimeout<T>(task: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('voice provider timed out')), timeoutMs);
-    timer.unref?.();
+    // 请求正在等待此超时；不能在无其他活动句柄时静默丢弃承诺。
     task.then(
       (value) => {
         clearTimeout(timer);

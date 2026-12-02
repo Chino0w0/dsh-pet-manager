@@ -7,8 +7,8 @@
  */
 'use strict';
 
-// 菜单首项文案随宿主形态变：桌面应用唤起主窗口，独立模式打开本机 AI 设置页，web 宿主打开站点。
-const OPEN_LABEL = { desktop: '打开软件', standalone: '打开 AI 设置', web: '打开网站' };
+// 菜单首项文案随宿主形态变：桌面应用唤起主窗口，独立模式直接呼起原生「电脑管家」桌面窗，web 宿主打开站点。
+const OPEN_LABEL = { desktop: '打开软件', standalone: '电脑管家', web: '打开网站' };
 
 /** 睡觉拒绝台词的气泡时长（ms）：比默认 10s 略短，它只是「被打扰了」的一句回绝。 */
 const SLEEP_REFUSE_BUBBLE_MS = 8000;

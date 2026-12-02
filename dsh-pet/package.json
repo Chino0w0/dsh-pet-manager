@@ -68,6 +68,7 @@
     "assets/pic",
     "assets/memes",
     "assets/sound",
+    "assets/skills",
     "assets/config.jsonc",
     "assets/logo.png",
     "assets/main-character.png",
@@ -97,6 +98,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:ui": "node --test scripts/tests/*.test.mjs",
+    "test:space:e2e": "node --test scripts/tests/space-steward.test.mjs",
+    "test:space:live": "node --experimental-strip-types --import ./scripts/test-register.mjs scripts/dev/deepseek-space-live.mjs",
     "check:runtime": "eslint --config eslint.runtime.config.js runtime/electron-helper"
   },
   "license": "MIT",

@@ -183,7 +183,9 @@ export function createChatMemory(deps: ChatMemoryInput) {
     const recall = provider.recall;
     if (!recall) return undefined;
     // 竞速而不是只传 signal：provider 可以忽略 signal，核心不能因此挂住。
-    const signal = AbortSignal.timeout(provider.timeoutMs ?? DEFAULT_MEMORY_TIMEOUT_MS);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), provider.timeoutMs ?? DEFAULT_MEMORY_TIMEOUT_MS);
+    const signal = controller.signal;
     const deadline = new Promise<undefined>((resolve) => {
       signal.addEventListener('abort', () => resolve(undefined), { once: true });
     });
@@ -200,6 +202,8 @@ export function createChatMemory(deps: ChatMemoryInput) {
         '[dsh-pet] 记忆召回失败 id=' + provider.id + '：' + (error instanceof Error ? error.message : String(error)),
       );
       return undefined;
+    } finally {
+      clearTimeout(timer);
     }
   };
 

@@ -29,6 +29,7 @@ files:
   - assets/pic/**
   - assets/memes/**
   - assets/sound/**
+  - assets/skills/**
   - assets/config.jsonc
   - assets/logo.png
   - package.json

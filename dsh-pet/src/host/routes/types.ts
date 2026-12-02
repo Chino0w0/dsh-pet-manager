@@ -24,6 +24,7 @@ import type { TodoStore } from '../todo/store.ts';
 import type { HearService } from '../voice/hear.ts';
 import type { VoiceService } from '../voice/speak.ts';
 import type { WorkStatusStore } from '../work-status.ts';
+import type { ManagerService } from '../../manager/index.ts';
 
 /** 一次路由调用的输入：URL 已解析，`rest` 是去掉前缀并解码后的路径。 */
 export interface RouteInput {
@@ -168,4 +169,6 @@ export interface PetRouteDeps {
   readonly speech: HearService;
   /** 长期记忆实现目录（配置项 `memoryProvider` 的取值来源）。 */
   readonly memory: { list: () => MemoryCatalog };
+  /** 电脑管家服务（监控、体检、垃圾清理、文件整理、进程/启动项/右键菜单与快捷控制）。 */
+  readonly manager?: ManagerService;
 }

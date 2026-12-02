@@ -1,27 +1,38 @@
 /**
- * 设置页 HTML 外壳：左侧固定分区导航 + 右侧内容区，配置页把桌宠与 AI 两块合并在一处。
+ * 桌面原生「电脑管家」与桌宠控制台 HTML 外壳：顶部无边框标题栏（原生窗自动显示）+ 左侧深海鲸韵分区导航 + 右侧内容区。
  *
- * 页面只在本机回环上由 ./server 提供；CSP 是 `style-src 'self'`，所以这里不许出现内联样式，
- * 也不许内联脚本。桌宠配置面板的内容依赖 GET /config，初始只有一句占位文案。
- * 图标走设置页自己的公开资源路径（/standalone-ai/icon.png），内容读自包内 assets/logo.png，
- * 不复制第二份图；不能用插件路由 /logo——浏览器取 favicon 不带 Origin 也不带令牌，会被判成文件来源而 403。
- * 导航项以 `data-tab` 声明，脚本按约定找 `panel-<tab>`，新增分区只需照此加一对按钮与面板。
+ * 页面只在本机回环上由 ./server 或 app/router 提供；CSP 是 `default-src 'none'; style-src 'self'; script-src 'self'`，
+ * 所以严禁任何内联样式与内联脚本。图标走公开资源路径 `/standalone-ai/icon.png`（读自包内 assets/logo.png）。
+ * 导航项以 `data-tab` 声明，脚本按约定找 `panel-<tab>`，原生窗通过 `?tab=manager` 默认直达「电脑管家」。
  * @module dsh-pet/src/standalone/settings-page/chrome
  */
 
-/** 设置页 HTML。 */
+/** 控制台与电脑管家 HTML。 */
 export const settingsPage = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>桌宠设置</title><link rel="icon" type="image/png" href="/standalone-ai/icon.png"><link rel="stylesheet" href="/standalone-ai/settings.css">
+<title>DSH 桌宠管家</title><link rel="icon" type="image/png" href="/standalone-ai/icon.png"><link rel="stylesheet" href="/standalone-ai/settings.css">
 <script src="/standalone-ai/settings.js" defer></script><script src="/standalone-ai/chat-panel.js" defer></script></head><body>
+<div class="appFrame">
+<header class="winBar" id="win-bar" hidden>
+<div class="winBarBrand"><img class="winBarLogo" src="/standalone-ai/icon.png" alt=""><span class="winBarTitle">DSH 桌宠管家</span><span class="winBarTag">桌面原生窗 · 关窗自动释放内存</span></div>
+<div class="winBarActions">
+<button type="button" class="winCtrlBtn winCtrlPin" id="win-pin" aria-pressed="false" title="窗口置顶">置顶</button>
+<button type="button" class="winCtrlBtn" id="win-min" aria-label="最小化" title="最小化">&#x2500;</button>
+<button type="button" class="winCtrlBtn" id="win-max" aria-label="最大化" title="最大化">&#x25A1;</button>
+<button type="button" class="winCtrlBtn winCtrlClose" id="win-close" aria-label="关闭并释放内存" title="关闭并释放内存">&#x2715;</button>
+</div>
+</header>
 <main class="shell">
 <aside class="side">
-<div class="brand"><img class="brandLogo" src="/standalone-ai/icon.png" alt=""><span>桌宠</span></div>
+<div class="brand"><img class="brandLogo" src="/standalone-ai/icon.png" alt=""><div class="brandText"><span class="brandName">桌宠管家</span><span class="brandSub">深海鲸韵 · 轻量化</span></div></div>
 <nav class="nav" aria-label="设置分区"><div class="navList" role="tablist">
-<button type="button" class="navCell" role="tab" id="tab-chat" data-tab="chat" data-title="对话" aria-controls="panel-chat" aria-selected="true"><svg class="navGlyph" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.4h10a1.1 1.1 0 0 1 1.1 1.1v5.6A1.1 1.1 0 0 1 13 11.2H8.2L5 13.6v-2.4H3a1.1 1.1 0 0 1-1.1-1.1V4.5A1.1 1.1 0 0 1 3 3.4Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span class="navLabel">对话</span></button>
-<button type="button" class="navCell" role="tab" id="tab-config" data-tab="config" data-title="配置" aria-controls="panel-config" aria-selected="false"><svg class="navGlyph" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M2.6 4.6h10.8M2.6 11.4h10.8"/><circle cx="6.2" cy="4.6" r="1.6" fill="currentColor" stroke="none"/><circle cx="9.8" cy="11.4" r="1.6" fill="currentColor" stroke="none"/></g></svg><span class="navLabel">配置</span></button>
+<div class="navGroupLabel">系统管理</div>
+<button type="button" class="navCell" role="tab" id="tab-manager" data-tab="manager" data-title="电脑管家" aria-controls="panel-manager" aria-selected="false"><svg class="navGlyph" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 13 4.2v3.7c0 3-2.1 5.1-5 6-2.9-.9-5-3-5-6V4.2L8 2.2Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M5.9 8.1 7.4 9.6 10.3 6.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="navLabel">电脑管家</span></button>
+<div class="navGroupLabel">桌宠中心</div>
+<button type="button" class="navCell" role="tab" id="tab-chat" data-tab="chat" data-title="对话" aria-controls="panel-chat" aria-selected="true"><svg class="navGlyph" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.4h10a1.1 1.1 0 0 1 1.1 1.1v5.6A1.1 1.1 0 0 1 13 11.2H8.2L5 13.6v-2.4H3a1.1 1.1 0 0 1-1.1-1.1V4.5A1.1 1.1 0 0 1 3 3.4Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span class="navLabel">桌宠对话</span></button>
+<button type="button" class="navCell" role="tab" id="tab-config" data-tab="config" data-title="配置" aria-controls="panel-config" aria-selected="false"><svg class="navGlyph" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M2.6 4.6h10.8M2.6 11.4h10.8"/><circle cx="6.2" cy="4.6" r="1.6" fill="currentColor" stroke="none"/><circle cx="9.8" cy="11.4" r="1.6" fill="currentColor" stroke="none"/></g></svg><span class="navLabel">桌宠与模型</span></button>
 </div></nav>
-<div class="sideFoot">独立模式</div>
+<div class="sideFoot"><span class="sideFootDot" aria-hidden="true"></span><span>本地运行 · 按需检查</span></div>
 </aside>
 <div class="main">
 <div class="topbar"><h1 class="pageTitle" id="page-title">对话</h1><span class="dirty" id="dirty" hidden>有未保存的改动</span></div>
@@ -50,8 +61,14 @@ export const settingsPage = `<!doctype html>
 <section class="panel" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat">
 <div class="pet-chat-host" id="pet-chat-root"></div>
 </section>
+<section class="panel" id="panel-manager" role="tabpanel" aria-labelledby="tab-manager" hidden>
+<div class="scroll">
+<div id="manager-root"><p class="empty">切换到「电脑管家」后加载本机状态…</p></div>
+</div>
+</section>
 </div>
 </div>
 </main>
-<noscript>需要启用 JavaScript 才能保存设置。请从桌宠右键菜单打开本页。</noscript>
+</div>
+<noscript>需要启用 JavaScript 才能使用电脑管家。请右键桌宠点击「电脑管家」打开。</noscript>
 </body></html>`;

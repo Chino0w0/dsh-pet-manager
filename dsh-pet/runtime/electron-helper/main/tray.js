@@ -23,6 +23,7 @@ const path = require('node:path');
  * @param deps.petRoute - 宠物路由前缀。
  * @param deps.platform - 托盘平台差异（tray-platform.js 的判定结果）。
  * @param deps.helperDir - runtime/electron-helper 的绝对目录（图标在包的 assets/ 下）。
+ * @param deps.onOpenManager - 独立模式下点击托盘「电脑管家」时的回调（打开原生桌面窗，可选）。
  */
 function createTray({
   app,
@@ -36,6 +37,7 @@ function createTray({
   petRoute,
   platform,
   helperDir,
+  onOpenManager,
 }) {
   const isDesktopDisplay = (display) => display === 'desktop' || display === 'both';
 
@@ -117,7 +119,12 @@ function createTray({
         console.error('[dsh-pet-desktop-helper] tray quit failed:', String(e && e.message ? e.message : e));
       });
     };
+    const managerEntries =
+      typeof onOpenManager === 'function'
+        ? [{ label: '电脑管家', click: () => onOpenManager() }, { type: 'separator' }]
+        : [];
     return Menu.buildFromTemplate([
+      ...managerEntries,
       ...pets.map((pet) => ({
         label: pet.name || pet.id,
         type: 'checkbox',
@@ -141,7 +148,7 @@ function createTray({
       const menu = await buildMenu();
       if (menu === null) return;
       tray = new Tray(trayIcon());
-      tray.setToolTip('dsh-pet 桌面宠物');
+      tray.setToolTip('DSH 桌宠管家');
       tray.setContextMenu(menu);
       // Windows 上 setContextMenu 只接管右键，左键默认什么都不做（macOS 相反：左键即弹菜单）
       if (platform.leftClickPopsMenu) tray.on('click', () => tray.popUpContextMenu());
