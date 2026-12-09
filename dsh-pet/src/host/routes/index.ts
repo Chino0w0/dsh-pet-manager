@@ -16,16 +16,19 @@ import { handleChatRoutes } from './chat.ts';
 import { handleConfigRoutes } from './config/index.ts';
 import { handleDesktopRoutes } from './desktop.ts';
 import { handleEnvironmentRoutes } from './environment.ts';
+import { handleFocusBrowserRoutes } from './focus-browser.ts';
 import { handleInteractionRoutes } from './interaction.ts';
 import { handleManagerRoutes } from './manager.ts';
 import { handleMenuRoutes } from './menu.ts';
 import { handleMemoryRoutes } from './memory.ts';
 import { handleMotionRoutes } from './motion.ts';
 import { handlePlaybackRoutes } from './playback.ts';
+import { handleRevealRoutes } from './reveal.ts';
 import { handleSessionRoutes } from './session.ts';
 import { handleStateRoutes } from './state.ts';
 import { handleSleepRoutes } from './sleep.ts';
 import { handleTodoRoutes } from './todos.ts';
+import { handleVisibilityRoutes } from './visibility.ts';
 import { handleVoiceRoutes } from './voice.ts';
 import type { PetRouteDeps, RouteHandler } from './types.ts';
 
@@ -33,9 +36,12 @@ import type { PetRouteDeps, RouteHandler } from './types.ts';
 const HANDLERS: readonly RouteHandler[] = [
   handleConfigRoutes,
   handleDesktopRoutes,
+  handleRevealRoutes,
+  handleFocusBrowserRoutes,
   handleMenuRoutes,
   handleStateRoutes,
   handleSessionRoutes,
+  handleVisibilityRoutes,
   handleBalanceRoutes,
   handleEnvironmentRoutes,
   handleInteractionRoutes,

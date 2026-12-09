@@ -80,7 +80,7 @@ Object.assign(PetSprite.prototype, {
       this.front = this.front === 0 ? 1 : 0;
       this.pending = null;
       this.playback = playbackId || null;
-      el.style.transform = this.facing === 'right' ? 'scaleX(-1)' : '';
+      el.style.transform = S.petTransform({ facing: this.facing, tiltDeg: this.tiltDeg });
       el.play()
         .then(() => {
           // 只有 play() 兑现才代表确实开始出画（loadeddata 只代表可解码）
@@ -356,7 +356,11 @@ Object.assign(PetSprite.prototype, {
       const next = this.facing === 'left' ? 'right' : 'left';
       this.facing = next; // 立即同步：翻转后的 pickNext 用新朝向过滤 noMirror
     }
-    if (animations.drag.includes(this.anim) || animations.clicks.includes(this.anim)) {
+    if (
+      animations.drag.includes(this.anim) ||
+      animations.clicks.includes(this.anim) ||
+      (animations.impacts ?? []).includes(this.anim)
+    ) {
       // 互动动画播完：workStatus 非终态时恢复状态循环，否则回 idle（与浏览器同一语义）
       if (this.resumeWorkStatusAnim()) return;
       if (animations.idle.length) this.playOnce(S.pick(animations.idle, this.anim));

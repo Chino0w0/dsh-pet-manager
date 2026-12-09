@@ -34,6 +34,12 @@ export interface SaveFields {
   /** 前台聚焦时也提醒：默认 false，只在 main 顶层生效。 */
   notifyWhenFocused: boolean;
   clickSoundEnabled: boolean;
+  /** 悬浮显示名字：与 clickSoundEnabled 同为全局布尔，只读 main 条目。 */
+  nameTooltipEnabled: boolean;
+  /** 自动化任务静默：与 nameTooltipEnabled 同为全局布尔，只读 main 条目。 */
+  automationSilent: boolean;
+  /** 一级右键菜单的选显与顺序；空数组 = 默认（全显示、原顺序）。 */
+  menu: readonly string[];
   whisperImageEnabled: boolean;
   chatImageEnabled: boolean;
   /** 对话动作联动开关。 */
@@ -54,6 +60,8 @@ export interface SaveFields {
   voiceNotifyEnabled: boolean;
   /** 语音识别实现 id；缺省表示不提交这一项，服务端保留原值。 */
   speechProvider?: string;
+  /** 余额服务商 id：空串 = 跟随当前对话服务商，是有效值，所以必填并总是提交。 */
+  balanceProvider: string;
   /** 长期记忆段（实现 id + PowerContext 参数）；缺省表示不提交这一项，服务端保留原值。 */
   memory?: MemoryConfig;
   /** 天气城市覆盖：空串 = 跟随 IP 自动定位，是有效值，所以必填而不是可选（清空必须能写回）。 */
@@ -87,6 +95,9 @@ export function buildSaveBody(fields: SaveFields): Record<string, unknown> {
     notificationsEnabled: fields.notificationsEnabled,
     notifyWhenFocused: fields.notifyWhenFocused,
     clickSoundEnabled: fields.clickSoundEnabled,
+    nameTooltipEnabled: fields.nameTooltipEnabled,
+    automationSilent: fields.automationSilent,
+    menu: fields.menu,
     whisperImageEnabled: fields.whisperImageEnabled,
     chatImageEnabled: fields.chatImageEnabled,
     chatAnimationEnabled: fields.chatAnimationEnabled,
@@ -99,6 +110,7 @@ export function buildSaveBody(fields: SaveFields): Record<string, unknown> {
     voiceTodoEnabled: fields.voiceTodoEnabled,
     voiceNotifyEnabled: fields.voiceNotifyEnabled,
     speechProvider: fields.speechProvider,
+    balanceProvider: fields.balanceProvider,
     memory: fields.memory,
     environmentCity: fields.environmentCity,
     physics: fields.physics,
@@ -123,6 +135,24 @@ export async function loadConfig(signal?: AbortSignal): Promise<MergedConfig | n
     if (!response.ok) return null;
     const body = (await response.json()) as MergedConfig & { ok?: unknown };
     // 业务失败也是 200：ok:false 不是成品配置，按读不到处理（否则会拿失败体去拍平）
+    if (body.ok === false) return null;
+    return body;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 读内置默认配置：设置页「恢复默认」的取值来源，形状与成品配置同源（顶层是条目名）。
+ *
+ * @returns 默认聚合；非 2xx、网络错误或业务失败时返回 `null`（调用方据此不提供恢复按钮）。
+ */
+export async function loadDefaults(): Promise<MergedConfig | null> {
+  try {
+    const response = await fetch(ROUTE_PATH + '/config/defaults');
+    if (!response.ok) return null;
+    const body = (await response.json()) as MergedConfig & { ok?: unknown };
+    // 业务失败同样是 200：默认文件读不到时不能拿失败体去解析
     if (body.ok === false) return null;
     return body;
   } catch {

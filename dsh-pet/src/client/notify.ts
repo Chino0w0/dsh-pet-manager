@@ -9,8 +9,9 @@
  * @module dsh-pet/src/client/notify
  */
 
-import { frameToToast, truncate, NOTIFY_ICONS as ICON_NAMES, type NotifyFrame } from '../shared/notify.ts';
+import { clip, frameToToast, NOTIFY_ICONS as ICON_NAMES, type NotifyFrame } from '../shared/notify.ts';
 import { ROUTE_PATH } from '../shared/constants.ts';
+import { revealHost } from '../shared/focus.ts';
 
 let pageVisible = typeof document !== 'undefined' && !document.hidden;
 let pageFocused = typeof document !== 'undefined' && document.hasFocus();
@@ -113,8 +114,9 @@ export function sessionTitleFrom(
 /**
  * 切到指定会话，并把窗口叫到前台。
  *
- * 先切会话再叫窗口，用户看到窗口的那一刻就是目标会话；`dsh://open` 只在 Electron 宿主里发，
- * 浏览器里导航该协议会弹拦截框。
+ * 先切会话再叫窗口，用户看到窗口的那一刻就是目标会话。桌面宿主走 `/reveal`（宿主重新拉起自己，
+ * 见 {@link ../../host/reveal.ts}）；浏览器宿主没有激活窗口的权限，改为请宿主走 `/focus-browser`
+ * （X11 EWMH / KDE KWin，见 {@link ../../host/focus-browser.ts}）——两条都只在对应形态下发。
  *
  * @param sessionId - 目标会话；缺省只尝试叫窗口。会话已删或服务缺失时静默跳过切换。
  */
@@ -128,12 +130,16 @@ export function jumpToSession(sessionId?: string): void {
     }
   }
   window.focus();
-  if (!/electron/i.test(navigator.userAgent)) return;
-  const frame = document.createElement('iframe');
-  frame.style.display = 'none';
-  frame.src = 'dsh://open';
-  document.body.append(frame);
-  setTimeout(() => frame.remove(), 1000);
+  if (!/electron/i.test(navigator.userAgent)) {
+    // 浏览器宿主没有激活窗口的权限（Wayland 不给跨应用激活）：交给跑在桌面会话里的宿主进程，
+    // 它走 X11 EWMH / KDE KWin 把浏览器窗口叫到前台。失败静默——会话已经切好，不连累点击本身。
+    void fetch(ROUTE_PATH + '/focus-browser', { method: 'POST' }).catch(() => {});
+    return;
+  }
+  // 叫窗口走宿主侧 `/reveal`：宿主重新拉起自己，第二实例把 second-instance 交给主实例去
+  // restore + show + focus。页内导航 `dsh://` 不再兜底——协议归属由注册表决定，内嵌 dsh 运行时的
+  // 宿主会被拉起别的应用（点了自己的通知却弹出别人的窗口）。
+  void revealHost(ROUTE_PATH);
 }
 
 /** 点通知：收起弹窗并跳到它指的那条会话（跳转细化见 {@link jumpToSession}）。 */
@@ -154,7 +160,7 @@ function toast(title: string, body?: string, icon?: string, sessionId?: string):
   console.log('[dsh-pet] 【弹窗】' + title + (body ? '：' + body : ''));
   try {
     const opts: NotificationOptions = {};
-    if (body) opts.body = truncate(body);
+    if (body) opts.body = clip(body);
     if (icon) opts.icon = icon;
     // 点击行为与真实事件通知共用 wireNotificationClick；图标加载失败只降级为无图标，不会关闭弹窗。
     const n = new Notification(title, opts);

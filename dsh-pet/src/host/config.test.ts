@@ -444,6 +444,64 @@ describe('saveUserConfig —— 系统托盘开关（trayEnabled）', () => {
   });
 });
 
+describe('saveUserConfig —— 悬浮显示名字开关（nameTooltipEnabled）', () => {
+  test('非法值整包拒绝（与其它全局布尔同口径）', () => {
+    assert.equal(saveUserConfig({ pets: PETS, nameTooltipEnabled: 'false' }, undefined), null);
+    assert.equal(saveUserConfig({ pets: PETS, nameTooltipEnabled: 1 }, undefined), null);
+  });
+
+  test('请求体没带 → 透传磁盘旧值（不得把用户关掉的提示又打开）', () => {
+    const out = saveUserConfig({ pets: PETS }, { nameTooltipEnabled: false }) as Record<string, unknown>;
+    assert.equal(out.nameTooltipEnabled, false);
+  });
+
+  test('请求体带了 → 以请求体为准', () => {
+    const out = saveUserConfig({ pets: PETS, nameTooltipEnabled: false }, { nameTooltipEnabled: true }) as Record<
+      string,
+      unknown
+    >;
+    assert.equal(out.nameTooltipEnabled, false);
+  });
+});
+
+describe('saveUserConfig —— 自动化任务静默开关（automationSilent）', () => {
+  test('非法值整包拒绝（与其它全局布尔同口径）', () => {
+    assert.equal(saveUserConfig({ pets: PETS, automationSilent: 'false' }, undefined), null);
+    assert.equal(saveUserConfig({ pets: PETS, automationSilent: 1 }, undefined), null);
+  });
+
+  test('请求体没带 → 透传磁盘旧值', () => {
+    const out = saveUserConfig({ pets: PETS }, { automationSilent: true }) as Record<string, unknown>;
+    assert.equal(out.automationSilent, true);
+  });
+
+  test('请求体带了 → 以请求体为准', () => {
+    const out = saveUserConfig({ pets: PETS, automationSilent: true }, { automationSilent: false }) as Record<
+      string,
+      unknown
+    >;
+    assert.equal(out.automationSilent, true);
+  });
+});
+
+describe('saveUserConfig —— 一级菜单（menu）', () => {
+  test('非法值整包拒绝：不是字符串数组、或元素为空串，都当没写', () => {
+    assert.equal(saveUserConfig({ pets: PETS, menu: 'chat' }, undefined), null);
+    assert.equal(saveUserConfig({ pets: PETS, menu: [1] }, undefined), null);
+    assert.equal(saveUserConfig({ pets: PETS, menu: ['  '] }, undefined), null);
+  });
+
+  test('请求体没带 → 透传磁盘旧值（设置页不碰它时不该丢用户的自定义菜单）', () => {
+    const out = saveUserConfig({ pets: PETS }, { menu: ['chat'] }) as Record<string, unknown>;
+    assert.deepEqual(out.menu, ['chat']);
+  });
+
+  test('请求体带了 → 以请求体为准；空数组是有效值（恢复默认）', () => {
+    const out = saveUserConfig({ pets: PETS, menu: [] }, { menu: ['chat'] }) as Record<string, unknown>;
+    assert.deepEqual(out.menu, [], '空数组代表「没配过」，不能被当成没传而保留旧值');
+  });
+});
+
 describe('saveUserConfig —— 天气城市覆盖（environmentCity）', () => {
   test('非法值整包拒绝：非字符串与超长都不收', () => {
     assert.equal(saveUserConfig({ pets: PETS, environmentCity: 42 }, undefined), null);
@@ -485,6 +543,32 @@ describe('readAllConfig —— 天气城市覆盖（只读 main）', () => {
   test('用户层写了非法值 → 告警并回退默认', () => {
     const merged = readAllConfig(withBase({ environmentCity: '' }, { environmentCity: 42 }));
     assert.equal(merged.main.environmentCity, '');
+  });
+});
+
+describe('readAllConfig —— 唤起协议名（只读 main）', () => {
+  test('用户层写了协议名 → 取用户层的值', () => {
+    const merged = readAllConfig(withBase({ revealScheme: 'dsh' }, { revealScheme: 'lobsterai' }));
+    assert.equal(merged.main.revealScheme, 'lobsterai');
+  });
+
+  test('用户层没写 → 取内置默认 dsh', () => {
+    const merged = readAllConfig(withBase({ revealScheme: 'dsh' }));
+    assert.equal(merged.main.revealScheme, 'dsh');
+  });
+
+  test('整条 URL / 大写 / 空串 / 非字符串 → 告警并回退默认', () => {
+    for (const bad of ['dsh://open', 'Dsh', 'dsh open', '', 42]) {
+      const merged = readAllConfig(withBase({ revealScheme: 'dsh' }, { revealScheme: bad }));
+      assert.equal(merged.main.revealScheme, 'dsh', `非法值 ${JSON.stringify(bad)} 应回退默认`);
+    }
+  });
+});
+
+describe('saveUserConfig —— 唤起协议名不是白名单字段', () => {
+  test('请求体没带 → 从磁盘原样透传（设置页保存不得抹掉手改的键）', () => {
+    const out = saveUserConfig({ pets: PETS }, { revealScheme: 'lobsterai' }) as Record<string, unknown>;
+    assert.equal(out.revealScheme, 'lobsterai');
   });
 });
 
@@ -1013,6 +1097,16 @@ describe('saveUserConfig —— 物理参数 physics（白名单 + 透传保留�
     assert.ok(saveOnce({ pets: PETS, physics: { ...PHYS, shakeThrow: true } }), '单独开摇一摇要能落盘');
     assert.equal(saveOnce({ pets: PETS, physics: { ...PHYS, tiltGravity: 'on' } }), null);
     assert.equal(saveOnce({ pets: PETS, physics: { ...PHYS, shakeThrow: 1 } }), null);
+  });
+
+  test('flightTilt：缺键合法（旧配置按默认开），非布尔整段拒绝', () => {
+    const missing: Record<string, unknown> = { ...PHYS };
+    delete missing.flightTilt;
+    const kept = saveOnce({ pets: PETS, physics: missing });
+    assert.ok(kept, '缺键不该被整段拒绝');
+    assert.equal('flightTilt' in (kept?.physics as Record<string, unknown>), false, '没写就不凭空补键');
+    assert.ok(saveOnce({ pets: PETS, physics: { ...PHYS, flightTilt: false } }), '显式关了要能落盘');
+    assert.equal(saveOnce({ pets: PETS, physics: { ...PHYS, flightTilt: 'off' } }), null);
   });
 
   test('非法值 → 整体拒绝（宿主回 400；与读取侧 physicsValid 同一套规则）', () => {
@@ -1680,5 +1774,33 @@ describe('removeRoundsByTs —— 按轮删除（一轮两条共享 ts，成对�
     const r = removeRoundsByTs(msgs, [1000, 2000]);
     assert.deepEqual(r.messages, []);
     assert.equal(r.removed, 4);
+  });
+});
+
+describe('readAllConfig —— 撞击动画（animations.impacts / physics.impactAnimEnabled）', () => {
+  /** 取 main 条目的成品配置 */
+  const mainOf = (paths: ConfigPaths): Record<string, unknown> => readAllConfig(paths).main;
+
+  test('合法的 impacts 与 impactAnimEnabled 原样进成品', () => {
+    const paths = withBase(
+      {},
+      {
+        animations: { ...BASE.animations, impacts: ['撞击A', '撞击B'] },
+        physics: { ...BASE.physics, impactAnimEnabled: false },
+      },
+    );
+    const main = mainOf(paths);
+    assert.deepEqual((main.animations as Record<string, unknown>).impacts, ['撞击A', '撞击B']);
+    assert.equal((main.physics as Record<string, unknown>).impactAnimEnabled, false);
+  });
+
+  test('impacts 含空串 → 整段 animations 非法，回落内置默认', () => {
+    const paths = withBase({}, { animations: { ...BASE.animations, impacts: ['撞击A', ''] } });
+    assert.equal((mainOf(paths).animations as Record<string, unknown>).impacts, undefined);
+  });
+
+  test('impactAnimEnabled 不是布尔 → 整段 physics 非法，回落内置默认', () => {
+    const paths = withBase({}, { physics: { ...BASE.physics, impactAnimEnabled: 'yes' } });
+    assert.equal((mainOf(paths).physics as Record<string, unknown>).impactAnimEnabled, undefined);
   });
 });

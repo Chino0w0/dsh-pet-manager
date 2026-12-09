@@ -10,7 +10,7 @@
 export function globalsScript(): string {
   return `
 function globalCards() {
-  return [globalFlagsCard, voiceCard, fontCard, physicsCard, motionCard, modelCard, memoryCard, environmentCard, advancedCard];
+  return [globalFlagsCard, voiceCard, balanceCard, fontCard, physicsCard, motionCard, modelCard, memoryCard, environmentCard, advancedCard];
 }
 
 function setGlobal(key, value) {
@@ -23,6 +23,8 @@ function globalFlagsCard() {
     toggleRow('g-notify', '系统通知', '对话完成、生成失败、权限申请等事件弹出系统通知。', g.notificationsEnabled, (value) => setGlobal('notificationsEnabled', value)),
     toggleRow('g-notify-focused', '前台聚焦时也提醒', '开着本页、窗口在前台时照样弹通知、照样播报工作状态语音。默认关闭。', g.notifyWhenFocused, (value) => setGlobal('notifyWhenFocused', value)),
     toggleRow('g-click', '点击音效', '点击宠物时播放内置音效。', g.clickSoundEnabled, (value) => setGlobal('clickSoundEnabled', value)),
+    toggleRow('g-name-tip', '悬浮显示名字', '鼠标移到宠物身上时弹出名字提示；关掉后只留宠物本体。', g.nameTooltipEnabled, (value) => setGlobal('nameTooltipEnabled', value)),
+    toggleRow('g-auto-silent', '自动化任务静默', '定时任务触发的轮次完全静默：不显示工作状态、不播报、不弹通知；手动消息不受影响。', g.automationSilent, (value) => setGlobal('automationSilent', value)),
     toggleRow('g-whisper-image', '碎碎念配图', '碎碎念时允许模型挑一张表情包。', g.whisperImageEnabled, (value) => setGlobal('whisperImageEnabled', value)),
     toggleRow('g-chat-image', '对话配图', '对话时把表情包清单交给模型按语境选图。', g.chatImageEnabled, (value) => setGlobal('chatImageEnabled', value)),
     toggleRow('g-chat-anim', '对话动作联动', '对话时让模型挑一个动作当场表演。', g.chatAnimationEnabled, (value) => setGlobal('chatAnimationEnabled', value)),
@@ -93,6 +95,18 @@ function voiceCard() {
   ]);
 }
 
+function balanceCard() {
+  const g = state.globals;
+  const providers = state.balanceProviders || [];
+  // 「跟随」是空值选项：它就是默认，所以这张卡没有单独的「恢复默认」
+  const options = [{ value: '', label: '跟随当前对话服务商' }].concat(
+    providers.map((item) => ({ value: item.id, label: item.name })),
+  );
+  return card('余额', '查余额用哪个服务商。默认跟随当前对话服务商，用同一家的密钥。', [
+    selectField('g-balance-provider', '余额服务商', g.balanceProvider, options, (value) => setGlobal('balanceProvider', value), '指定某一家时改用那一栏已保存的密钥；选项来自已注册的服务商，装了第三方余额插件才会出现更多。'),
+  ]);
+}
+
 function fontCard() {
   const g = state.globals;
   return card('外观与字体', '气泡、悬浮提示与对话窗共用的字体。', [
@@ -116,6 +130,7 @@ function physicsCard() {
     toggleRow('g-ceiling', '顶部反弹', '关掉后上方没有边界，抛掷可以飞出屏幕顶部。', g.physics.ceilingBounce !== false, (value) => { g.physics = Object.assign({}, g.physics, { ceilingBounce: value }); }),
     toggleRow('g-collide', '宠物互相碰撞', '飞行中的宠物撞到其它宠物时按动量弹开。', g.physics.petCollision !== false, (value) => { g.physics = Object.assign({}, g.physics, { petCollision: value }); }),
     toggleRow('g-spring', '弹簧跟手', '开（默认）= 拖拽时用弹簧追指针，有一点延迟、手感柔和；关 = 刚性实时跟随，宠物直接贴住鼠标。不影响甩出力度。', g.physics.dragSpring !== false, (value) => { g.physics = Object.assign({}, g.physics, { dragSpring: value }); }),
+    toggleRow('g-tilt', '飞行倾斜', '开（默认）= 甩出去后身体随速度方向倾斜，落地或静止后回正；关 = 身体始终直立。只改姿态，不改飞行轨迹。', g.physics.flightTilt !== false, (value) => { g.physics = Object.assign({}, g.physics, { flightTilt: value }); }),
   ]);
 }
 

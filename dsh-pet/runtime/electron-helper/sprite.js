@@ -166,7 +166,15 @@ class PetSprite {
     // 否则「想要」与「渲染」越差越远——往回拖要先走完这段虚位，宠物才会动，看着像拖不回来。
     this.pos = { x: Math.round(fit.x + fit.offsetX), y: Math.round(fit.y + fit.offsetY) };
     window.__dshPetDebug.dragPos = { x: this.pos.x, y: this.pos.y };
-    this.reportWindow(fit);
+    // 落位与上一次完全相同就跳过上报（issue #403）：系统翻转 backing scale 会发 resize，
+    // resize 处理器调 position() 原样重发同一矩形，又把翻转触发回来，一次翻转被放大成持续抖动。
+    // 键里必须含本体偏移：窗口被钳住时位置不变、本体仍在窗口内移动，漏报会让命中区停在旧位置。
+    const fitKey = S.windowFitKey(fit);
+    if (this._lastFitKey !== fitKey) {
+      this._lastFitKey = fitKey;
+      this.reportWindow(fit);
+    }
+    this.chatMount?.refreshLayout();
     // 位置变了：提示跟的是光标，而光标存视口坐标，窗口一移就必须重摆，否则提示会跟着窗口漂走。
     // 只在显示时重摆（漫游逐帧调本函数，没显示提示时不做无谓的 DOM 写入）。
     if (this.tipOn) this.renderTip();
@@ -225,6 +233,8 @@ class PetSprite {
    */
   relayout(prevView) {
     this.space = null;
+    // 几何变了：落位去重基准作废，下一帧必须真的重设一次窗口（与主进程 lastRequestedBounds 同一条规矩）
+    this._lastFitKey = null;
     if (this.dragState.active || this.throwRef !== null) return;
     this.stopMove();
     if (!this.pos) {

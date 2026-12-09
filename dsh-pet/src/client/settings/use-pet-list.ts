@@ -85,7 +85,7 @@ export interface PetList {
   add: () => void;
   /** 请求删除当前宠物（交给弹窗确认）。 */
   requestRemove: () => void;
-  /** 确认后真的删除；该种类只剩一只时由调用方拦住。 */
+  /** 确认后真的删除，并选中同种类剩余的第一只；该种类只剩一只时由调用方拦住。 */
   remove: () => void;
   /** 用成品里的条目列表整体替换（加载 / 同步后），尽量保持当前种类与选中项。 */
   replace: (entries: readonly ConfigEntry[]) => void;
@@ -147,7 +147,8 @@ export function usePetList(
   const remove = (): void => {
     const list = pets.filter((pet) => pet.id !== selId);
     setPets(list);
-    setSelId(list[0]?.id ?? '');
+    // 选中项必须留在当前种类：跨到别的种类会让种类条与下方表单指向不同条目。
+    setSelId(list.find((pet) => (pet.assetRoot ?? 'main') === kind)?.id ?? '');
   };
 
   // 只有 setState，跨渲染稳定：放进 applyConfig 的依赖里不会反复重拉配置。

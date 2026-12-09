@@ -235,7 +235,7 @@ paths:
         - 只接受 6 个档位；`task` 可选，省略 = 保留上一次，`null` / 空串 = 清空。
         - 不传 session/seq，不做多写者仲裁或租约；最后写入者生效。
         - 外部槽与 DSH 会话一起参与现有优先级
-          （waiting > error > working > thinking > result > success）。
+          （waiting > error > success > working > thinking > result）。
         - `success` / `error` 的气泡 10 秒后自动收起，但状态本身不会自动清；
           要回空闲必须显式 `DELETE`。
       requestBody:
@@ -294,14 +294,67 @@ paths:
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
 
+  /dsh-pet-7340/page-visible:
+    post:
+      tags: [Action]
+      operationId: reportPageVisible
+      summary: 上报 DSH 页面是否被看见
+      description: |
+        页面级的可见性上报：`true` 表示承载桌宠的 DSH 页面（浏览器标签或 DSH 桌面端窗口）
+        现在有人看着，`false` 表示切走 / 最小化 / 即将关闭。
+
+        - 唯一写入方是渲染端；宿主只存内存，不落盘、不进 `/state` 快照。
+        - 60 秒内没有更新即视为不可见——关标签、崩溃、断网都靠这条兜底。
+        - 只影响 `display=web` 宠物的自动碎碎念与梦话：不可见时不再调用模型。
+          `display=desktop` / `both` 不受影响（桌宠自己的桌面小窗不在这个页面里）。
+        - 不校验 `pet` 与 `surface`：这条上报是页面级的，与哪只宠物无关。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [visible]
+              properties:
+                visible:
+                  type: boolean
+                  description: 页面此刻是否被看见。
+      responses:
+        "200":
+          description: |
+            已写入，返回当前生效值。
+
+            `visible` 不是布尔 → 同样是 `200` + `{ "ok": false, "reason": "bad-request", ... }`。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [ok, visible]
+                    properties:
+                      ok:
+                        const: true
+                      visible:
+                        type: boolean
+                  - $ref: "#/components/schemas/FailureResponse"
+        "400":
+          description: "请求体不是合法 JSON（`reason: invalid-json`）。"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FailureResponse"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+
   /dsh-pet-7340/balance:
     post:
       tags: [Action]
       operationId: refreshBalance
       summary: 立即刷新一次余额
       description: |
-        用**当前对话的服务商**（`ctx.agentDefaultModel.currentSelection()`）查一次余额，
-        并把结果写进 `sections.balance`。这是 `POST` 动作端点，**不返回余额数据**。
+        用**配置项 `main.balanceProvider` 指定的服务商**查一次余额，并把结果写进 `sections.balance`；
+        该配置为空（默认）时跟随当前对话的服务商（`ctx.agentDefaultModel.currentSelection()`）。
+        这是 `POST` 动作端点，**不返回余额数据**。可选的服务商见 `/balance/providers`。
 
         - 余额不可用时（服务商不支持 / 缺凭证 / 抓取失败）同样写入 S，
           以 `{ ok: false, reason, message }` 形式表达；此时本端点**依然返回 `ok: true`**，
@@ -310,6 +363,9 @@ paths:
           消费端据此决定"余额不可用时要不要必弹文字说明"。
         - 带 `?pet=` 时，叶子另带 `petId`：**只有这只宠物**弹气泡与档位动画；不带则不写归属，
           所有开启余额的宠物照常显示（斜杠命令与周期刷新都走这条）。
+        - 带 `?provider=` 时本次改用这一家服务商查（取值见 `/balance/providers`），**只覆盖这一次**，
+          不写配置、不影响之后的周期刷新；未注册的 id 会让余额叶子记为 `unsupported`，
+          端点本身仍返回 `ok: true`。
         - 常规的周期刷新由宿主**自己的定时器**完成（周期来自配置
           `eventsRefreshSec.balance`，默认 1800 秒），前端不需要轮询它。
       parameters:
@@ -330,6 +386,14 @@ paths:
           schema:
             type: string
             enum: [web, desktop, both, any]
+        - name: provider
+          in: query
+          required: false
+          description: |
+            本次刷新指定的服务商 id（取值见 `/balance/providers`，右键「查询列表」点的那一家）。
+            只覆盖这一次，不写配置；缺省或空串仍按 `main.balanceProvider` → 跟随当前对话服务商。
+          schema:
+            type: string
       responses:
         "200":
           description: 刷新动作已完成（不代表余额可用）
@@ -337,6 +401,43 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OkResponse"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+
+  /dsh-pet-7340/balance/providers:
+    get:
+      tags: [Action]
+      operationId: getBalanceProviders
+      summary: 列出可用的余额服务商
+      description: |
+        与配置项 `main.balanceProvider` 同源；内置服务商按登记顺序排在前面，第三方随后。
+        前端据此渲染选择器，不要硬编码 id。
+
+        「跟随当前对话服务商」是配置空值的语义，**不是**目录里的一项。
+      responses:
+        "200":
+          description: 服务商目录，按注册顺序。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, providers]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                  providers:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id:
+                          type: string
+                          description: provider id，如 `commandcode`；写进配置 `main.balanceProvider` 的就是它。
+                        name:
+                          type: string
+                          description: 展示名，用于选择器。
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
 
@@ -1492,7 +1593,7 @@ paths:
         - name: id
           in: path
           required: true
-          description: '`POST /anim` 响应里的 `playbackId`。'
+          description: "`POST /anim` 响应里的 `playbackId`。"
           schema:
             type: string
           example: pb-mfh2k1-1
@@ -1559,7 +1660,7 @@ paths:
         - name: id
           in: path
           required: true
-          description: '`playbackId`。'
+          description: "`playbackId`。"
           schema:
             type: string
           example: pb-mfh2k1-1
@@ -1574,7 +1675,7 @@ paths:
                 status:
                   type: string
                   enum: [playing, ended, failed, cancelled]
-                  description: '只接受这四个——`accepted` 是宿主受理态，上报它回 400。'
+                  description: "只接受这四个——`accepted` 是宿主受理态，上报它回 400。"
                 reason:
                   type: string
                   description: |
@@ -2003,7 +2104,7 @@ paths:
 
         - **只白名单字段会被保留**：`pets[]` 的 `id`/`name`/`size`/`sizePercent`/`balanceEnabled`/
           `whisperEnabled`/`workStatusEnabled`/`fixedEnabled`/`display`/`position`，以及顶层
-          `notificationsEnabled`/`notifyWhenFocused`/`clickSoundEnabled`/`whisperImageEnabled`/`chatImageEnabled`/
+          `notificationsEnabled`/`notifyWhenFocused`/`clickSoundEnabled`/`nameTooltipEnabled`/`whisperImageEnabled`/`chatImageEnabled`/
           `chatAnimationEnabled`/`confineToScreen`/`trayEnabled`/`voiceEnabled`/`voiceName`/`voiceWhisperEnabled`/
           `voiceTodoEnabled`/`voiceNotifyEnabled`/`physics`/`font`/`whisperModel`/`chatModel`/`chatMemoryRounds`/
           `chatImageLimit`。
@@ -2260,6 +2361,40 @@ paths:
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
 
+  /dsh-pet-7340/config/defaults:
+    get:
+      tags: [Config]
+      operationId: getConfigDefaults
+      summary: 读取内置默认配置（未合并用户层）
+      description: |
+        返回包内 `assets/config.jsonc` 的解析结果，**只读、不合并用户层**——
+        它回答“默认值是多少”，而“当前生效值是多少”是 `GET /config`。
+
+        用途：设置页按卡片「恢复默认」时从这里取该卡片字段的默认值，再由前端整包保存。
+        默认值在整个仓库只有包内这一份，浏览器端不复制第二份。
+
+        顶层键同样是条目名，但只有 `main`：文件宠物（`pet/`）没有内置默认，
+        它们的配置本身就是用户文件。
+      responses:
+        "200":
+          description: |
+            内置默认配置（顶层为条目名 → 该条目配置对象）。
+
+            内置默认文件缺失或解析失败（安装损坏）是业务结论：同样是 `200` +
+            `{ "ok": false, "reason": "generate-error", "message": "..." }`。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [main]
+                    properties:
+                      main:
+                        $ref: "#/components/schemas/PetConfigEntry"
+                  - $ref: "#/components/schemas/FailureResponse"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+
   /dsh-pet-7340/config/meta:
     get:
       tags: [Config]
@@ -2341,6 +2476,83 @@ paths:
                         items:
                           $ref: "#/components/schemas/Provider"
                   - $ref: "#/components/schemas/FailureResponse"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+
+  /dsh-pet-7340/reveal:
+    post:
+      tags: [Action]
+      operationId: revealDesktopWindow
+      summary: 把 DSH 桌面窗口叫回前台
+      description: |
+        点系统通知、右键「打开软件」、点工作状态气泡都调它（`notify.ts` 的 `jumpToSession`、桌面 helper 的菜单首项）。
+
+        Windows 上**不自己调窗口 API**：宿主是后台进程，`SetForegroundWindow` 会被前台锁拒绝——
+        调用返回成功、窗口纹丝不动。唯一稳定的是把激活交回 shell：explorer 用 `ShellExecute` 打开
+        `<revealScheme>://open`，协议处理器即宿主自己，第二个实例把请求转给首实例的
+        `focusPrimaryWindow()`，前台权限由 shell 转交。
+
+        协议名取配置 `revealScheme`（默认 `dsh`）：协议归属由注册表决定，内嵌 dsh 运行时的二创宿主
+        注册的是自己的协议，写错就会唤醒别人——改配置即可指向自己那份。
+
+        非桌面宿主（`dsh web` / 独立模式）不做任何事，回 `revealed:false` 仍是 `200`——
+        这是结论不是协议错误（与 `POST /pet-display` 同一口径）。
+      responses:
+        "200":
+          description: 已转交唤起请求，或说明为何没有执行
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revealed]
+                properties:
+                  revealed:
+                    type: boolean
+                  reason:
+                    type: string
+                    enum: [not-desktop, spawn-failed]
+                    description: 只有 `revealed:false` 时出现
+              examples:
+                desktop:
+                  value: { revealed: true }
+                web:
+                  value: { revealed: false, reason: not-desktop }
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+
+  /dsh-pet-7340/focus-browser:
+    post:
+      tags: [Action]
+      operationId: focusBrowserWindow
+      summary: 把浏览器窗口叫回前台
+      description: |
+        web 模式下点系统通知时由浏览器半侧调用（`notify.ts` 的 `jumpToSession`，先切会话再叫窗口）。
+
+        网页侧只有 `window.focus()`：Wayland 故意不提供跨应用激活协议，浏览器拿不到把前台窗口
+        抢过来的权限。宿主进程跑在用户桌面会话里，Linux 上走 X11 EWMH `_NET_ACTIVE_WINDOW` 或
+        KDE KWin Scripting 激活浏览器窗口；Windows / macOS 与非 KDE 的 Wayland 桌面不做动作。
+
+        失败一律 `200 + focused:false`——这是结论不是协议错误（与 `POST /reveal` 同一口径）。
+      responses:
+        "200":
+          description: 已尝试激活，或说明为何没有执行
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [focused]
+                properties:
+                  focused:
+                    type: boolean
+                  reason:
+                    type: string
+                    enum: [unsupported, module-missing, not-focused]
+                    description: 只有 `focused:false` 时出现
+              examples:
+                focused:
+                  value: { focused: true }
+                unsupported:
+                  value: { focused: false, reason: unsupported }
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
 
@@ -3289,7 +3501,7 @@ paths:
                   example: 1793000000000
       responses:
         "200":
-          description: '新建结果；正文为空 / 超长或 `dueAt` 非法时回 `ok: false` + `bad-request`'
+          description: "新建结果；正文为空 / 超长或 `dueAt` 非法时回 `ok: false` + `bad-request`"
           content:
             application/json:
               schema:
@@ -3357,7 +3569,7 @@ paths:
       tags: [Action]
       operationId: deleteTodo
       summary: 删除一条待办
-      description: '幂等：id 不存在也回 `ok: true`，`removed: 0`。'
+      description: "幂等：id 不存在也回 `ok: true`，`removed: 0`。"
       parameters:
         - $ref: "#/components/parameters/TodoIdPath"
       responses:
@@ -5576,7 +5788,17 @@ components:
 
     EnvironmentWeather:
       type: object
-      required: [city, summary, temperatureC, apparentC, humidityPercent, windKph, code, observedAt]
+      required:
+        [
+          city,
+          summary,
+          temperatureC,
+          apparentC,
+          humidityPercent,
+          windKph,
+          code,
+          observedAt,
+        ]
       properties:
         city:
           type: string
@@ -6164,6 +6386,11 @@ components:
                       properties:
                         message:
                           type: string
+                text:
+                  type: string
+                  description: |
+                    `completed` 时宿主附带最后一条回复的开头（最多 4000 字符，保留换行）；
+                    客户端去掉 Markdown 后只取第一句；不足 12 个码点时顺延到整段开头。
 
     ApprovalFrame:
       type: object
@@ -6180,7 +6407,7 @@ components:
           description: 申请权限的工具名（可选）
         reason:
           type: string
-          description: 申请原因（可选）
+          description: 申请理由（可选，宿主透传 `approval/asked` 的 `reason`）
 
     QuestionFrame:
       type: object
@@ -6886,7 +7113,7 @@ components:
           $ref: "#/components/schemas/Todo"
         reason:
           type: string
-          description: '失败原因（如 `bad-request` / `todo-not-found`）'
+          description: "失败原因（如 `bad-request` / `todo-not-found`）"
         message:
           type: string
 

@@ -70,10 +70,11 @@ export const en: Record<Key, string> = {
     'Applies to this pet only. Leave empty to follow the entry persona — the grey text inside the box is exactly that. The system prompt actually sent = this text + an appended 「your name is "<name>"」 line + the current time context, so do not repeat the name or the date here.',
   personaCount: '{n} chars',
   balanceEnabled: 'Balance',
-  balanceEnabledHint: 'When enabled, this pet plays balance animations and shows the balance bubble.',
+  balanceEnabledHint:
+    'When enabled, this pet plays balance animations and shows the balance bubble; the balance is refreshed in the background on a timer (30 min by default). Turning it off stops that refresh — right-click balance check still works.',
   whisperEnabled: 'Whisper',
   whisperEnabledHint:
-    'When enabled, this pet periodically generates a line via AI and plays the whisper animation (persona = the field below; empty follows the entry).',
+    'When enabled, this pet periodically generates a line via AI and plays the whisper animation (persona = the field below; 5 min by default); turning it off also stops sleep talk — right-click whisper still works.',
   workStatusEnabled: 'Work status',
   workStatusEnabledHint:
     'When enabled, this pet follows DSH work state: thinking / working / waiting / done / error switch animations and show bubbles (pool in top-level config; listening only, no model calls).',
@@ -139,6 +140,12 @@ export const en: Record<Key, string> = {
   notifyWhenFocusedToggle: 'Notify while focused',
   notifyWhenFocusedToggleHint:
     'Also toast and speak work-status lines while this page is visible and focused. Off by default — turn it on if you do not want to miss completions and failures while looking at the window.',
+  nameTooltipToggle: 'Name on hover',
+  nameTooltipToggleHint:
+    'Shows the pet name when the pointer hovers over it (replaces the native tooltip). Turning it off leaves only the pet itself: hit area, dragging and the right-click menu are unaffected, and the accessible name (aria-label) is kept. Applies to both the browser and the desktop window.',
+  automationSilentToggle: 'Silence scheduled runs',
+  automationSilentToggleHint:
+    'Runs started by scheduled tasks stay fully silent: no work status, no speech, no system notifications. Messages you send yourself are unaffected. Off by default.',
   clickSoundToggle: 'Click sound',
   clickSoundToggleHint:
     'Plays the built-in click sound (assets/sound/click-duck.wav, volume 0.5) when a pet is clicked; repeated clicks within 100ms play only once, so multiple pets never stack up. Turn it off for silence. Written to the user config together with Save.',
@@ -189,12 +196,27 @@ export const en: Record<Key, string> = {
   optimizeQuery: 'Query optimization',
   optimizeQueryHint:
     'When on, a model rewrites your sentence into a search query and attaches the last two turns to resolve references. Off by default: references usually point at what was just said, and those turns are already in the chat history.',
+  balanceTitle: 'Balance',
+  balanceHint: 'Which provider checks your balance; follows the current chat provider by default.',
+  balanceProviderLabel: 'Balance provider',
+  balanceProviderHint:
+    'Which provider checks your balance. The default follows the current chat provider and reuses its saved key; picking a specific one uses the key stored for that provider. Options come from registered providers, so more appear only with third-party balance plugins.',
+  balanceProviderFollow: 'Follow the current chat provider',
   speechProviderLabel: 'Speech recognition',
   speechProviderHint:
     'Which implementation transcribes a held recording. More than one option appears only when a matching voice-input plugin is installed; the choice is saved to your config and a missing provider fails explicitly instead of falling back.',
   voiceVolumeLabel: 'Volume',
   voiceVolumeHint:
     'Playback volume as a 0–1 decimal: 1 is full volume (100%), 0 is muted. Changes loudness only and never re-synthesizes audio, so adjusting it costs nothing extra. All four kinds of speech share this one volume.',
+  menuTitle: 'Right-click menu',
+  menuHint:
+    'Top level only: click to hide, click again to add back (appended last); drag the ⠿ handle to reorder. Action pools and individual memes are unaffected.',
+  menuSummary: '{n} shown',
+  menuShown: 'Shown',
+  menuHidden: 'Hidden',
+  menuReset: 'Restore defaults',
+  menuDesktop: 'Desktop',
+  menuGrip: 'Drag to reorder',
   environmentTitle: 'Location',
   environmentHint: 'Which city the weather is looked up for. Changes are written with "Save".',
   environmentCityLabel: 'City',
@@ -203,6 +225,9 @@ export const en: Record<Key, string> = {
   environmentDetect: 'Detect',
   environmentDetected: 'Filled in: {city}',
   environmentDetectFailed: 'Detection failed — enter the city name manually',
+  cardReset: 'Restore defaults',
+  confirmReset:
+    'Restore defaults? The fields on this card go back to the built-in defaults and are saved immediately; your changes on this card will be lost.',
   physicsTitle: 'Physics (drag & throw feel)',
   physicsHint:
     'Global default, shared by every pet (a pet pack may override it in its own kind file); written to the user config on "Save" (never written immediately). Applies instantly in the browser; on the desktop it applies once Save reloads the pet windows.',
@@ -225,9 +250,15 @@ export const en: Record<Key, string> = {
     'Turn this off to let a throw fly out through the top of the screen (gravity still pulls it back)',
   physicsPetCollision: 'Pet collisions',
   physicsPetCollisionHint: 'A flying pet bounces off the others with momentum conservation (mass ∝ size²)',
+  physicsImpactAnim: 'Impact animation',
+  physicsImpactAnimHint:
+    'On hitting the screen or window edge, or bumping into another pet, plays a random animation from animations.impacts; a new hit never cuts the one still playing',
   physicsDragSpring: 'Spring follow',
   physicsDragSpringHint:
     'On (default): an overdamped spring chases the pointer, so the pet trails slightly and feels soft. Off: rigid real-time follow — the pet sticks to the cursor. Throw strength is unaffected.',
+  physicsFlightTilt: 'Flight tilt',
+  physicsFlightTiltHint:
+    'On (default): the body leans along its velocity in flight and eases back upright once it lands or stops. Off: the body always stays upright. Posture only — the flight path is unchanged.',
   physicsHaptic: 'Collision haptics',
   physicsHapticHint:
     'One buzz per hit (walls, floor, ceiling, other pets). Works in Chrome/Edge; not on iOS or WebView shells like Via. Do Not Disturb blocks it.',

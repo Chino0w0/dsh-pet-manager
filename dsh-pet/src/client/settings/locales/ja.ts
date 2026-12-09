@@ -70,10 +70,11 @@ export const ja: Record<Key, string> = {
     'このペットだけに適用されます。空欄 = 所属するエントリのペルソナに従います（入力欄のグレーの文字がその内容です）。実際にモデルへ送る system = このテキスト + 自動追加される「あなたの名前は“<名前>”」+ 現在時刻のコンテキスト。ここに名前や日付を再度書かないでください。',
   personaCount: '{n} 文字',
   balanceEnabled: '残高機能',
-  balanceEnabledHint: '有効にすると、このペットが残高アニメーションを再生し、残高バブルを表示します。',
+  balanceEnabledHint:
+    '有効にすると残高アニメとバブルを出し、裏で一定間隔（既定 30 分）で残高を自動取得します。オフにすると自動取得は止まり、右クリックからの確認は使えます。',
   whisperEnabled: 'ひとりごと',
   whisperEnabledHint:
-    '有効にすると、このペットが定期的に AI で一言を生成し、ひとりごとアニメーションを再生します（ペルソナは下の「ペルソナ」欄。空欄ならエントリに従います）。',
+    '有効にすると一定間隔（既定 5 分）で AI がひとことを生成してひとりごとアニメを再生します（ペルソナは下の欄）。オフにすると寝言も止まり、右クリックからの実行は使えます。',
   workStatusEnabled: '作業状態の連動',
   workStatusEnabledHint:
     '有効にすると、このペットが DSH の作業状態に追従します：思考中 / 作業中 / 確認待ち / 完了 / エラー時に、対応するアニメーションへ切り替えてバブルを表示します（アニメーションプールは設定のトップレベル。監視のみでモデルは呼び出しません）。',
@@ -138,6 +139,12 @@ export const ja: Record<Key, string> = {
   notifyWhenFocusedToggle: 'フォーカス中も通知',
   notifyWhenFocusedToggleHint:
     'このページが見えていてウィンドウがアクティブでも、通知と作業状態の読み上げを行います。既定はオフ——ウィンドウを見ている間も完了や失敗を見落としたくないときにオンにしてください。',
+  nameTooltipToggle: 'ホバーで名前を表示',
+  nameTooltipToggleHint:
+    'マウスを乗せたときに名前を表示します（ブラウザ標準のヒントの代わり）。オフにするとペット本体だけになり、当たり判定・ドラッグ・右クリックメニューは変わりません。aria-label などのアクセシブル名は残ります。ブラウザとデスクトップの両方に効きます。',
+  automationSilentToggle: '自動タスクを無音化',
+  automationSilentToggleHint:
+    'スケジュールタスクが開始したターンは完全に無音になります（作業状態・読み上げ・通知なし）。自分で送ったメッセージには影響しません。既定はオフ。',
   clickSoundToggle: 'クリック音',
   clickSoundToggleHint:
     'ペットをクリックすると内蔵の効果音（assets/sound/click-duck.wav、音量 0.5）が一度鳴ります。100ms 以内の連続クリックは1回だけ鳴り、複数起動しても重なりません。オフにすると完全に無音になります。「保存」と一緒にユーザー設定へ書き込まれます。',
@@ -186,12 +193,27 @@ export const ja: Record<Key, string> = {
   optimizeQuery: 'クエリ最適化',
   optimizeQueryHint:
     'オンにすると、モデルがこの一文を検索クエリに書き換え、直近 2 ターンを添えて指示語を解決します。既定はオフ：指示語はたいてい直前の会話を指し、そのターンはすでに履歴に入っています。',
+  balanceTitle: '残高',
+  balanceHint: '残高の取得に使うプロバイダー。既定では現在の会話プロバイダーに従います。',
+  balanceProviderLabel: '残高プロバイダー',
+  balanceProviderHint:
+    '残高を取得するプロバイダー。既定は現在の会話プロバイダーに従い、その保存済みの鍵を使います。特定のものを選ぶと、そのプロバイダーに保存された鍵を使います。選択肢は登録済みのプロバイダーから作られ、サードパーティの残高プラグインを入れたときだけ増えます。',
+  balanceProviderFollow: '現在の会話プロバイダーに従う',
   speechProviderLabel: '音声認識',
   speechProviderHint:
     '録音をどの実装で文字起こしするか。対応する音声入力プラグインを入れたときだけ複数の選択肢が出ます。選んだ値は設定に保存され、見つからない場合は別の実装に切り替えずエラーになります。',
   voiceVolumeLabel: '音量',
   voiceVolumeHint:
     '読み上げの音量（0〜1 の小数）。1 が最大音量（100%）、0 は消音です。変わるのは再生の大きさだけで、音声の再合成は行いません。4種類の音声はこの1つの音量を共有します。',
+  menuTitle: '右クリックメニュー',
+  menuHint:
+    '最上位のみ対象です。クリックで非表示、もう一度で末尾に追加。⠿ をドラッグで並べ替え。アクションの分類や個々の画像は変わりません。',
+  menuSummary: '{n} 件表示',
+  menuShown: '表示中',
+  menuHidden: '非表示',
+  menuReset: '既定に戻す',
+  menuDesktop: 'デスクトップ',
+  menuGrip: 'ドラッグで並べ替え',
   environmentTitle: '環境と位置情報',
   environmentHint: '天気をどの都市で調べるか。変更は「保存」で書き込まれます。',
   environmentCityLabel: '都市',
@@ -200,6 +222,9 @@ export const ja: Record<Key, string> = {
   environmentDetect: '検出',
   environmentDetected: '入力しました：{city}',
   environmentDetectFailed: '検出に失敗しました。都市名を手入力してください',
+  cardReset: '既定に戻す',
+  confirmReset:
+    '既定に戻しますか？このカードの項目は内蔵の既定値に戻り、すぐに保存されます。このカードでの変更は失われます。',
   physicsTitle: '物理（ドラッグ＆投げの感触）',
   physicsHint:
     'グローバルデフォルトで、すべてのペットに共通です（pet pack は自身の種類ファイルで個別に上書きできます）。「保存」時にユーザー設定へ書き込まれます（即時書き込みはしません）。ブラウザでは保存後すぐに反映され、デスクトップでは保存でペットウィンドウが再読み込みされてから反映されます。',
@@ -219,9 +244,15 @@ export const ja: Record<Key, string> = {
   physicsCeilingBounceHint: 'オフにすると、投げたペットが画面の上端を越えて飛び出せます（重力が引き戻します）',
   physicsPetCollision: 'ペット同士の衝突',
   physicsPetCollisionHint: '飛行中のペットが他のペットに当たると、運動量保存に従って弾き返されます（質量 ∝ サイズ²）',
+  physicsImpactAnim: '衝突アニメーション',
+  physicsImpactAnimHint:
+    '画面やウィンドウの端、または他のペットにぶつかったとき、animations.impacts からランダムに 1 つ再生します（再生中のアニメーションは中断されません）',
   physicsDragSpring: 'バネ追従',
   physicsDragSpringHint:
     'オン（既定）＝過減衰バネでポインタを追うため、少し遅れて柔らかく付いてきます。オフ＝剛体追従で、ペットがマウスに直接張り付きます。投げる強さには影響しません。',
+  physicsFlightTilt: '飛行中の傾き',
+  physicsFlightTiltHint:
+    'オン（既定）＝飛んでいる間は速度の向きに体が傾き、着地または停止すると起き直ります。オフ＝体は常に直立のままです。姿勢だけで、飛ぶ軌道は変わりません。',
   physicsHaptic: '衝突時の振動',
   physicsHapticHint:
     '壁・床・天井・ペット同士の衝突ごとに 1 回振動します。Chrome / Edge で動作。iOS と Via のような WebView ブラウザでは無効。サイレント/集中モードは振動を止めます。',
