@@ -7,6 +7,7 @@
  * @module dsh-pet/src/host/routes/types
  */
 import type { ChatMemoryMessage } from '../chat.ts';
+import type { BalanceCatalog } from '../balance/types.ts';
 import type { MemoryCatalog } from '../chat-memory-provider.ts';
 import type { ConfigPaths } from '../config.ts';
 import type { EnvironmentFacts } from '../environment.ts';
@@ -15,6 +16,7 @@ import type { PetImageRef } from '../image-attachment.ts';
 import type { LockStore } from '../lock.ts';
 import type { FileLogger } from '../log-file.ts';
 import type { MenuRegistry } from '../menu.ts';
+import type { PageVisibilityStore } from '../page-visibility.ts';
 import type { PlaybackStore } from '../playback.ts';
 import type { PoseStore } from '../pose.ts';
 import type { SleepStore } from '../sleep.ts';
@@ -24,6 +26,7 @@ import type { TodoStore } from '../todo/store.ts';
 import type { HearService } from '../voice/hear.ts';
 import type { VoiceService } from '../voice/speak.ts';
 import type { WorkStatusStore } from '../work-status.ts';
+import type { ManagerService } from '../../manager/index.ts';
 
 /** 一次路由调用的输入：URL 已解析，`rest` 是去掉前缀并解码后的路径。 */
 export interface RouteInput {
@@ -75,6 +78,8 @@ export interface PetRouteDeps {
   readonly menuRegistry: MenuRegistry;
   /** 轮询快照（前端 1s 轮询的唯一数据源）。 */
   readonly state: PollStateStore;
+  /** 页面可见性闸门：由 `POST /page-visible` 写入，周期拍读取；只作用于 `display=web`。 */
+  readonly pageVisibility: PageVisibilityStore;
   /** 待办清单（单个 JSON 文件，读改写串行）。 */
   readonly todos: TodoStore;
   /** 工作状态联动快照。 */
@@ -129,8 +134,9 @@ export interface PetRouteDeps {
   readonly thumbUserRoot: string;
   /** 用户表情包目录。 */
   readonly memesUserRoot: string;
-  /** 刷新余额（manual 表示用户主动触发；petId 表示这次只让该宠物显示，缺省不写归属）。 */
-  readonly refreshBalance: (manual?: boolean, petId?: string) => Promise<void>;
+  /** 刷新余额（manual 表示用户主动触发；petId 表示这次只让该宠物显示，缺省不写归属；
+   *  provider 表示本次改用这一家服务商查，缺省仍按配置 → 跟随当前对话服务商）。 */
+  readonly refreshBalance: (manual?: boolean, petId?: string, provider?: string) => Promise<void>;
   /** 查此刻的环境（城市 + 天气）；fresh 为真时跳过缓存强制重查。 */
   readonly environment: (opts?: { fresh?: boolean; city?: string }) => Promise<EnvironmentFacts>;
   /** 生成一条碎碎念；image 给了就用这张图（需在池内），缺省 = 按配置随机抽一张或纯文本。
@@ -168,4 +174,8 @@ export interface PetRouteDeps {
   readonly speech: HearService;
   /** 长期记忆实现目录（配置项 `memoryProvider` 的取值来源）。 */
   readonly memory: { list: () => MemoryCatalog };
+  /** 电脑管家服务（监控、体检、垃圾清理、文件整理、进程/启动项/右键菜单与快捷控制）。 */
+  readonly manager?: ManagerService;
+  /** 余额服务商目录（配置项 `balanceProvider` 的取值来源）。 */
+  readonly balance: { list: () => BalanceCatalog };
 }

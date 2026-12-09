@@ -59,6 +59,13 @@ export interface FlightDeps {
   onLanding(impactVy: number): void;
   /** 本帧发生撞击（撞边或撞宠）：触觉反馈用；一帧最多回调一次，取本帧最重的那次。 */
   onImpact?(impact: FlightImpact): void;
+  /**
+   * 每帧身体姿态：入参是结算后的绝对速度（px/s）与是否已静止。
+   * 静止时速度方向只是噪声（贴在面上、速度接近零），姿态该朝重力反方向收。
+   */
+  onTilt?(vx: number, vy: number, resting: boolean): void;
+  /** 停飞：落定与外部打断（抓住、菜单、换源、卸载）都会走这里，用来收尾倾斜。 */
+  onStop?(): void;
   /** 体感模式下的重力向量；缺省用 physics.gravity 竖直向下。只在常驻模式里读。 */
   gravity?(): GravityVector;
 }
@@ -138,6 +145,7 @@ export function createFlight(deps: FlightDeps): Flight {
     state = null;
     held = false;
     quietMs = 0;
+    deps.onStop?.();
   };
 
   const start = (px: number, py: number, vx: number, vy: number): void => {
@@ -233,10 +241,13 @@ export function createFlight(deps: FlightDeps): Flight {
       }
       state = current;
       const center = commitPose(current);
-      // 落地挤压：只在空中到地面的转换帧触发，力度随冲击速度。
-      const grounded = current.y >= bounds.maxY - 1;
-      if (res.bounced && grounded && !prevGrounded) deps.onLanding(fallingVy);
-      prevGrounded = grounded;
+      // 落地挤压：本帧触底且未锁定时触发一次；帧末离开地面容差才解锁，贴地滑行与微跳不重发。
+      const hitFloor = res.contacts.includes('floor');
+      const nearFloor = current.y >= bounds.maxY - 1;
+      // 被撞过就不算静止：这一帧的速度已被互撞改写，atRest 代表不了当前状态。
+      deps.onTilt?.(current.vx, current.vy, res.atRest && !disturbed);
+      if (hitFloor && !prevGrounded) deps.onLanding(fallingVy);
+      prevGrounded = (hitFloor || prevGrounded) && nearFloor;
       if (held) {
         // 常驻模式没有固定地面：重力为零且速度低就累计静默，到点停帧。
         const g = gravity ?? { gx: 0, gy: physics.gravity };

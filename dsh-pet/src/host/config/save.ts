@@ -97,6 +97,15 @@ export function saveUserConfig(
   // 点击音效开关（全局布尔，与 notificationsEnabled 同语义）：传了必须是布尔，没传走透传保留
   const cse = o.clickSoundEnabled;
   if (cse !== undefined && typeof cse !== 'boolean') return null;
+  // 悬浮名字提示开关（全局布尔，与 clickSoundEnabled 同语义）：传了必须是布尔，没传走透传保留
+  const nte = o.nameTooltipEnabled;
+  if (nte !== undefined && typeof nte !== 'boolean') return null;
+  // 自动化任务静默开关（全局布尔，与 nameTooltipEnabled 同语义）：传了必须是布尔，没传走透传保留
+  const aus = o.automationSilent;
+  if (aus !== undefined && typeof aus !== 'boolean') return null;
+  // 一级菜单选显与顺序（条目级字符串数组）：传了就整段校验后进白名单，没传走透传保留
+  const mn = o.menu;
+  if (mn !== undefined && !topFieldValid('menu', mn)) return null;
   const wie = o.whisperImageEnabled;
   if (wie !== undefined && typeof wie !== 'boolean') return null;
   const cie = o.chatImageEnabled;
@@ -115,6 +124,10 @@ export function saveUserConfig(
   // 识别实现（全局）：只验形态，存在性由 hear 解析时判——配置校验拿不到运行时注册表
   const sp = o.speechProvider;
   if (sp !== undefined && !topFieldValid('speechProvider', sp)) return null;
+  // 余额服务商（全局，可空）：空串是有效值（= 跟随当前对话服务商），因此判 undefined 而不是真值，
+  // 与 environmentCity 同一口径——清空下拉必须能写回空串。
+  const bp = o.balanceProvider;
+  if (bp !== undefined && !topFieldValid('balanceProvider', bp)) return null;
   // 长期记忆（全局默认，整段）：与 physics 同一套语义——传了就整段校验后进白名单，
   // 没传则走下面的透传保留。provider 与 powercontext 三个子键都 trim 后落盘，请求体多带的键不写进用户层。
   const mem = o.memory;
@@ -194,6 +207,9 @@ export function saveUserConfig(
   if (ne !== undefined) outConfig.notificationsEnabled = ne;
   if (nwf !== undefined) outConfig.notifyWhenFocused = nwf;
   if (cse !== undefined) outConfig.clickSoundEnabled = cse;
+  if (nte !== undefined) outConfig.nameTooltipEnabled = nte;
+  if (aus !== undefined) outConfig.automationSilent = aus;
+  if (mn !== undefined) outConfig.menu = mn;
   if (wie !== undefined) outConfig.whisperImageEnabled = wie;
   if (cie !== undefined) outConfig.chatImageEnabled = cie;
   if (cae !== undefined) outConfig.chatAnimationEnabled = cae;
@@ -205,6 +221,7 @@ export function saveUserConfig(
   if (vte !== undefined) outConfig.voiceTodoEnabled = vte;
   if (vne !== undefined) outConfig.voiceNotifyEnabled = vne;
   if (sp !== undefined) outConfig.speechProvider = sp;
+  if (bp !== undefined) outConfig.balanceProvider = bp;
   if (mem !== undefined) outConfig.memory = cleanMemory(mem as Record<string, unknown>);
   if (ec !== undefined) outConfig.environmentCity = String(ec).trim();
   if (te !== undefined) outConfig.trayEnabled = te;
@@ -224,6 +241,9 @@ export function saveUserConfig(
   if (ne !== undefined) bodyOwned.add('notificationsEnabled');
   if (nwf !== undefined) bodyOwned.add('notifyWhenFocused');
   if (cse !== undefined) bodyOwned.add('clickSoundEnabled');
+  if (nte !== undefined) bodyOwned.add('nameTooltipEnabled');
+  if (aus !== undefined) bodyOwned.add('automationSilent');
+  if (mn !== undefined) bodyOwned.add('menu');
   if (wie !== undefined) bodyOwned.add('whisperImageEnabled');
   if (cie !== undefined) bodyOwned.add('chatImageEnabled');
   if (cae !== undefined) bodyOwned.add('chatAnimationEnabled');
@@ -235,6 +255,7 @@ export function saveUserConfig(
   if (vte !== undefined) bodyOwned.add('voiceTodoEnabled');
   if (vne !== undefined) bodyOwned.add('voiceNotifyEnabled');
   if (sp !== undefined) bodyOwned.add('speechProvider');
+  if (bp !== undefined) bodyOwned.add('balanceProvider');
   if (mem !== undefined) bodyOwned.add('memory');
   if (ec !== undefined) bodyOwned.add('environmentCity');
   if (te !== undefined) bodyOwned.add('trayEnabled');

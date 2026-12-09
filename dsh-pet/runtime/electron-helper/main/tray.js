@@ -1,6 +1,6 @@
 'use strict';
 /**
- * 系统托盘：桌面模式的显示开关与「退出」入口。
+ * 系统托盘：桌面模式的显示开关、「开机自启」与「退出」入口。
  *
  * 托盘是桌面模式唯一不进浏览器的入口——某只宠物改成 web/none 后窗口与右键菜单一起消失，
  * 只有托盘还能把它切回来。菜单是静态的：切换 display 后宿主会重启本进程，新进程按新配置重建。
@@ -8,6 +8,7 @@
  */
 
 const path = require('node:path');
+const autostart = require('./autostart.js');
 
 /**
  * 造托盘能力。
@@ -23,6 +24,7 @@ const path = require('node:path');
  * @param deps.petRoute - 宠物路由前缀。
  * @param deps.platform - 托盘平台差异（tray-platform.js 的判定结果）。
  * @param deps.helperDir - runtime/electron-helper 的绝对目录（图标在包的 assets/ 下）。
+ * @param deps.onOpenManager - 独立模式下点击托盘「电脑管家」时的回调（打开原生桌面窗，可选）。
  */
 function createTray({
   app,
@@ -36,6 +38,7 @@ function createTray({
   petRoute,
   platform,
   helperDir,
+  onOpenManager,
 }) {
   const isDesktopDisplay = (display) => display === 'desktop' || display === 'both';
 
@@ -83,6 +86,44 @@ function createTray({
     }
   }
 
+  // Linux 没有 Electron 登录项实现，自启落在 XDG autostart 目录的一个 .desktop 里；
+  // 其余平台仍用系统登录项。两边的读法都只认系统现状，不另存一份开关状态。
+  const usesAutostartFile = process.platform === 'linux';
+
+  /** 读系统里的自启状态：系统是唯一真源，不另存配置文件。 */
+  function isAutostartOn() {
+    if (usesAutostartFile) return autostart.isEnabled();
+    try {
+      return app.getLoginItemSettings().openAtLogin === true;
+    } catch (e) {
+      console.error('[dsh-pet-desktop-helper] read login item failed:', String(e && e.message ? e.message : e));
+      return false;
+    }
+  }
+
+  /**
+   * 翻转自启后重建菜单。
+   *
+   * 成败都以系统回读为准：写失败时菜单显示原值，不假装已经打开。
+   */
+  async function toggleAutostart() {
+    if (usesAutostartFile) {
+      try {
+        autostart.setEnabled(!isAutostartOn());
+      } catch (e) {
+        console.error('[dsh-pet-desktop-helper] write autostart entry failed:', String(e && e.message ? e.message : e));
+      }
+      await refreshTray();
+      return;
+    }
+    try {
+      app.setLoginItemSettings({ openAtLogin: !isAutostartOn() });
+    } catch (e) {
+      console.error('[dsh-pet-desktop-helper] set login item failed:', String(e && e.message ? e.message : e));
+    }
+    await refreshTray();
+  }
+
   /**
    * 按当前配置拼托盘菜单；返回 null 表示此时不该有托盘（开关关掉 / 配置里没有宠物）。
    *
@@ -107,6 +148,12 @@ function createTray({
       .filter((pet) => pet.id);
     if (!pets.length) return null; // 配置里没有任何宠物：没有可切换的对象，不建托盘
     const canQuit = await canQuitSelf();
+    // 只给独立应用：bridge 下 helper 由宿主拉起，自己起来会被存活检查判死。
+    // 三个平台都有自己的落地方式：win/mac 用系统登录项，Linux 用 XDG autostart 条目。
+    const canAutostart =
+      appMode &&
+      !isBridge &&
+      (process.platform === 'linux' || process.platform === 'win32' || process.platform === 'darwin');
     const quitApp = () => {
       if (!isBridge || appMode) {
         app.quit();
@@ -117,14 +164,34 @@ function createTray({
         console.error('[dsh-pet-desktop-helper] tray quit failed:', String(e && e.message ? e.message : e));
       });
     };
+    const managerEntries =
+      typeof onOpenManager === 'function'
+        ? [{ label: '电脑管家', click: () => onOpenManager() }, { type: 'separator' }]
+        : [];
+    // 宠物勾选是「每只宠物显示在哪」，自启与退出是应用级动作：靠一条分隔线把两类分开，
+    // 免得「开机自启」看起来像某只宠物的属性。
+    const appItems = [
+      ...(canAutostart
+        ? [
+            {
+              label: '开机自启',
+              type: 'checkbox',
+              checked: isAutostartOn(),
+              click: () => void toggleAutostart(),
+            },
+          ]
+        : []),
+      ...(canQuit ? [{ label: '退出', click: quitApp }] : []),
+    ];
     return Menu.buildFromTemplate([
+      ...managerEntries,
       ...pets.map((pet) => ({
         label: pet.name || pet.id,
         type: 'checkbox',
         checked: isDesktopDisplay(pet.display),
         click: () => traySetPetDisplay(pet.id, toggleDisplay(pet.display)),
       })),
-      ...(canQuit ? [{ type: 'separator' }, { label: '退出', click: quitApp }] : []),
+      ...(appItems.length ? [{ type: 'separator' }, ...appItems] : []),
     ]);
   }
 
@@ -141,7 +208,7 @@ function createTray({
       const menu = await buildMenu();
       if (menu === null) return;
       tray = new Tray(trayIcon());
-      tray.setToolTip('dsh-pet 桌面宠物');
+      tray.setToolTip('DSH 桌宠管家');
       tray.setContextMenu(menu);
       // Windows 上 setContextMenu 只接管右键，左键默认什么都不做（macOS 相反：左键即弹菜单）
       if (platform.leftClickPopsMenu) tray.on('click', () => tray.popUpContextMenu());

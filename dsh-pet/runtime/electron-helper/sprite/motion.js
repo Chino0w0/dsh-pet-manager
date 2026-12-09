@@ -105,6 +105,22 @@ Object.assign(PetSprite.prototype, {
       this.throwRef = null;
     }
     this.throwState = null;
+    // 停飞时身体可能还歪着：交给回正缓动，别硬切回直立。
+    this.recoverTilt();
+  },
+
+  /**
+   * 撞击动画：开关与池子就绪、速度过门槛、且当前没在播撞击动画时随机播一段。
+   *
+   * 正在播时直接返回：连着撞墙又撞地时后一下不会把前一段从头打断；
+   * 判定与浏览器端同源（S.impactAnimReady）。
+   */
+  playImpactAnim(speed) {
+    if (!this.animations) return;
+    // 睡着时不播：与拖拽/待机动画同一口径，否则睡姿会被换掉，睡眠状态机也不会自己恢复。
+    const enabled = !this.sleeping && !(this.physics && this.physics.impactAnimEnabled === false);
+    if (!S.impactAnimReady(this.animations.impacts, enabled, this.anim, Number(speed) || 0)) return;
+    this.playOnce(S.pick(this.animations.impacts));
   },
 
   /** 抛掷驱动：重力 + 边缘反弹 + 落地摩擦，落定后写入 customPos */
@@ -118,6 +134,7 @@ Object.assign(PetSprite.prototype, {
     let state = { x: px, y: py, vx, vy };
     let last = performance.now();
     let prevGrounded = false; // 落地 Q 弹：只在空中→地面转换帧触发一次
+    let collided = false; // 本帧被别的宠物撞过：速度已改写，atRest 代表不了当前状态
     const step = () => {
       if (this.throwToken !== token) return;
       const now = performance.now();
@@ -126,16 +143,12 @@ Object.assign(PetSprite.prototype, {
       const fallingVy = state.vy; // 本帧积分前的竖直速度（正=下落）：即落地冲击速度
       // 每帧重取：显示器变化时 relayout() 会让缓存失效，res.screen 必须与这一份对应
       const sp = this.throwSpaceOf();
-      // 细分积分：弹弓没有速度上限，一帧可能跨过上百 px；不拆会跳过落地/反弹那几帧，
-      // Q 弹、地面摩擦与 atRest 判定都会漏。普通甩抛算出 1 步，与单步积分逐位相同。
-      const substeps = S.throwSubsteps(state.vx, state.vy, dt);
-      let res = S.throwStepRegion(state, dt / substeps, sp, this.physics, lockScreen);
-      for (let i = 1; i < substeps && !res.atRest; i++) {
-        res = S.throwStepRegion(res, dt / substeps, sp, this.physics, lockScreen);
-      }
+      // 帧级细分积分（与浏览器端同源归约）：保留前序子步的撞击与触边，避免反弹离边后被末子步覆盖。
+      const res = S.throwFrameRegion(state, dt, sp, this.physics, lockScreen);
       state = { x: res.x, y: res.y, vx: res.vx, vy: res.vy };
       this.throwState = state;
       // 宠物间碰撞（仅 petCollision 开启）：飞行中的自己撞到其它宠物 → 动量弹开
+      collided = false;
       if (this.physics && this.physics.petCollision) {
         const myBody = S.bodyPixelBox({ x: state.x, y: state.y, size: this.size, bottomPad: this.bottomPad });
         for (const pid of Object.keys(this.others)) {
@@ -148,27 +161,35 @@ Object.assign(PetSprite.prototype, {
             { x: o.x, y: o.y, vx: o.vx, vy: o.vy, size: o.size },
           );
           if (hit) {
+            collided = true;
             // 飞行方：按动量结果继续弹开；被撞方：主进程转发给目标窗口 → 目标窗 startThrow
             state.vx = hit.fvx;
             state.vy = hit.fvy;
             this.throwState = state;
+            // 互撞成立：两边都演撞击动画（各自按自己的速度门槛与播放态判断）
+            this.playImpactAnim(hit.impactSpeed);
             if (window.petBridge && window.petBridge.reportCollide) {
-              // 被撞方初速同为 broker 物理像素协议：×scale
-              window.petBridge.reportCollide(pid, toScreen(hit.hvx), toScreen(hit.hvy));
+              // 被撞方初速同为 broker 物理像素协议：×scale；impact 让目标窗也播撞击动画
+              window.petBridge.reportCollide(pid, toScreen(hit.hvx), toScreen(hit.hvy), true);
             }
             break; // 一帧只处理一次碰撞（避免连锁触发抖动）
           }
         }
       }
       this.sendBounds(res.x, res.y);
-      // 落地 Q 弹：只在空中→地面转换帧触发一次，力度随冲击速度；「地面」是当前所在屏的底边。
+      // 身体倾斜：在动就严格按速度向量，已静止就回正。被互撞改写过速度的那一帧不算静止。
+      this.updateTilt(state.vx, state.vy, res.atRest && !collided);
+      // 撞边界：速度过门槛、开关开、且没在播撞击动画才播（与浏览器端同一个判定函数）
+      if (res.hit !== null) this.playImpactAnim(res.hit.speed);
+      // 落地 Q 弹：本帧触底且未锁定时触发一次；帧末离开当前屏底边容差才解锁，跨屏缝无 floor 不误触。
+      const hitFloor = res.contacts.includes('floor');
       const curBounds = sp.bounds[res.screen] || sp.bounds[0];
-      const grounded = curBounds ? res.y >= curBounds.maxY - 1 : false;
-      if (res.bounced && grounded && !prevGrounded) {
+      const nearFloor = curBounds ? res.y >= curBounds.maxY - 1 : false;
+      if (hitFloor && !prevGrounded) {
         const frontEl = this.front === 0 ? this.videoA : this.videoB;
         this.startSquash(frontEl, S.landingSquash(fallingVy));
       }
-      prevGrounded = grounded;
+      prevGrounded = (hitFloor || prevGrounded) && nearFloor;
       if (res.atRest) {
         this.throwRef = null;
         this.throwState = null;
@@ -282,26 +303,25 @@ Object.assign(PetSprite.prototype, {
   },
 
   /** Q 弹挤压：前台视频垂直压扁（贴地锚定再回弹），曲线在 shared。depth = 下压幅度
-   *  （点击固定 0.55，落地按冲击速度动态取）；reduce-motion 时跳过。 */
+   *  （点击固定 0.55，落地按冲击速度动态取）；reduce-motion 时跳过。
+   *  支点固定为元素中心、不碰 transform-origin：「脚底不动」由 S.petTransform 的 translateY 补偿，
+   *  否则支点在中心与脚底之间切换时，歪着的身体会整块翻到脚底下方再跳回来。 */
   startSquash(el, depth = S.SQ_SQUASH) {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const token = ++this.squashToken;
     if (this.squashRef !== null) cancelAnimationFrame(this.squashRef);
-    const origin = el.style.transformOrigin;
-    el.style.transformOrigin = 'bottom';
     const t0 = performance.now();
     const step = () => {
       if (this.squashToken !== token) return;
       const u = Math.min((performance.now() - t0) / S.SQ_DURATION_MS, 1);
       const scale = S.squashScale(u, depth);
-      el.style.transform = (this.facing === 'right' ? 'scaleX(-1) ' : '') + 'scaleY(' + scale + ')';
+      el.style.transform = S.petTransform({ facing: this.facing, tiltDeg: this.tiltDeg, scaleY: scale });
       if (u < 1) {
         this.squashRef = requestAnimationFrame(step);
       } else {
         this.squashRef = null;
-        el.style.transformOrigin = origin;
-        // 恢复纯镜像（若期间 switchTo 重置过 transform，也以镜像为准）
-        el.style.transform = this.facing === 'right' ? 'scaleX(-1)' : '';
+        // 恢复镜像与当前倾斜（若期间换源重置过 transform，也以这串为准）
+        el.style.transform = S.petTransform({ facing: this.facing, tiltDeg: this.tiltDeg });
       }
     };
     this.squashRef = requestAnimationFrame(step);

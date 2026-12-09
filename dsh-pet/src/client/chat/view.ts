@@ -85,7 +85,13 @@ function listNode(rt: ChatPanelRuntime, state: ChatPanelState): unknown {
   return rt.h('div', {
     className: 'pet-chat-list',
     ref: state.listRef,
-    children: [olderNode(rt.h, rt.t, state), ...body],
+    children: [
+      olderNode(rt.h, rt.t, state),
+      ...body,
+      state.localReply?.petId === state.petId
+        ? rt.h('p', { role: 'status', className: 'pet-chat-text', children: state.localReply.text })
+        : null,
+    ],
   });
 }
 

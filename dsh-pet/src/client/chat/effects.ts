@@ -71,6 +71,12 @@ export function createChatEffects(rt: ChatPanelRuntime): (input: ChatEffectsInpu
       // eslint-disable-next-line react-hooks/exhaustive-deps -- 依赖见上一行
     }, [data.messages]);
 
+    // 私密答复没有历史时间戳；首次出现时也要在长会话中可见。
+    useEffect(() => {
+      const el = listRef.current;
+      if (el && data.localReply?.petId === data.petId) el.scrollTop = el.scrollHeight;
+    }, [data.localReply, data.petId, listRef]);
+
     // 输入框随内容长高：先归零再加回 scrollHeight，否则删字时高度不会缩回去
     useEffect(() => {
       const el = draftRef.current;

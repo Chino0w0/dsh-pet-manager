@@ -67,6 +67,9 @@ export interface Animations {
   turn: string[];
   drag: string[];
   clicks: string[];
+  /** 撞击动画池（可选）：拖拽甩出撞到屏幕 / 窗口边界、或与其他宠物相撞时随机抽 1 个。
+   *  不写或空数组 = 没有撞击动画；是否触发还看 `physics.impactAnimEnabled`。 */
+  impacts?: string[];
   moves: MovesConfig;
   categories: Category[];
   events: Events;
@@ -115,6 +118,10 @@ export interface Pet {
   whisperPrompt?: string;
   animations?: Animations;
   animationWeights?: Weights;
+  /** 一级右键菜单的选显与顺序：列出即显示、数组顺序即显示顺序，未列出的不显示。
+   *  键取叶子的 `action`（如 chat / whisper）或一级分支的 id（anim / meme / display / more）。
+   *  缺省或空数组 = 保持默认（全部显示、原顺序）。只作用于一级，子菜单内部不受影响。 */
+  menu?: readonly string[];
   extra?: boolean;
   assetRoot?: string;
   /** 全局默认：事件刷新周期（秒，事件名 → 间隔；整段替换，缺的键由消费端各自兜底）。
@@ -186,10 +193,16 @@ export interface PhysicsParams {
    *  仅浏览器半侧生效，且要求环境有 Vibration API——iOS 与桌面端没有，静默跳过。
    *  缺省按 true；旧配置里没有这个键也算开。 */
   hapticEnabled?: boolean;
+  /** 撞击动画开关：true（默认）时撞击会随机播一段 `animations.impacts` 里的动画；false = 不播。
+   *  缺键按 true；池子为空时无论开关都不播。两端都读这一条（桌面端在窗口配置里取）。 */
+  impactAnimEnabled?: boolean;
   /** 拖拽跟手方式：true（默认）= 过阻尼弹簧追指针，追的过程就是那点跟手延迟；
    *  false = 刚性实时跟随，每帧直接把盒子贴到指针目标。
    *  只改跟随，不改甩出初速（初速取指针轨迹）与 throwPower 的抛掷增益。缺键按 true。 */
   dragSpring?: boolean;
+  /** 飞行倾斜：true（默认）= 甩出后身体随速度方向倾斜，落地或静止后回正；false = 身体始终直立。
+   *  只改姿态，不改飞行轨迹与位置。两端都读这一条（桌面端按窗口配置）。缺键按 true。 */
+  flightTilt?: boolean;
 }
 
 /** 字体种类预设 id（font.family 白名单；清单与对应字体栈见 shared/fonts.ts）。 */
@@ -218,6 +231,13 @@ export interface ClientConfig {
   /** 点击音效开关：true = 点击宠物时播放内置 click-duck.wav（音量 0.5、100ms 内去重），false = 静音。
    *  内置默认 false（默认静音，不突袭既有用户）。只读 main 条目这一份，pet pack 不单独覆盖。 */
   clickSoundEnabled: boolean;
+  /** 悬浮显示名字：true = 鼠标移到宠物身上弹出名字提示，false = 只显示宠物本体。
+   *  缺省 true（缺键按显示处理，旧配置行为不变）。只读 main 条目这一份，pet pack 不单独覆盖；
+   *  浏览器端与桌面模式共用这一个值。 */
+  nameTooltipEnabled: boolean;
+  /** 自动化任务静默：true = 定时任务投递开启的轮次不显示工作状态、不播报、不弹通知；
+   *  用户手动发的消息不受影响。缺省 false。只读 main 条目这一份。 */
+  automationSilent: boolean;
   /** 桌面模式系统托盘开关：true = 桌面端启动后在通知区域（macOS 为菜单栏）建托盘，列出配置里全部宠物
    *  （含 display 为 web/none 的），勾选即可切回桌面；false = 不建。
    *  缺失默认 true。关掉后「把不在桌面的宠物叫回桌面」在桌面侧没有入口，只能走设置页或网页端右键菜单。 */

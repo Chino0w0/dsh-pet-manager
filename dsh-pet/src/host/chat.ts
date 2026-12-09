@@ -13,7 +13,7 @@
 import { BlockAssembler, createAssistantMessage, createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm';
 import { actionInstruction, extractChatAction } from './chat-action.ts';
 import type { PetImageRef } from './image-attachment.ts';
-import { PET_CALL_IDENTITY, noTextReason } from './llm-call.ts';
+import { PET_CALL_IDENTITY, PET_CHAT_PURPOSE, noTextReason } from './llm-call.ts';
 import { supportsReasoningOff } from './llm-reasoning.ts';
 import { defaultLog } from './log-file.ts';
 import { extractChatImage, memeCatalog, type MemeEntry } from './memes.ts';
@@ -38,8 +38,8 @@ export interface ChatMemoryMessage {
   action?: string;
 }
 
-/** 单次生成超时（ms）：对话等 LLM 回复，60s 足够。 */
-const TIMEOUT_MS = 60_000;
+/** 单次生成超时（ms）：对话等 LLM 回复，60s 足够；第三方接管生成时也用这个上限。 */
+export const CHAT_TIMEOUT_MS = 60_000;
 
 /** 历史消息打时间前缀的阈值（ms）：30 分钟内的连续对话不加，避免每句都多几个 token。 */
 const HISTORY_STAMP_GAP_MS = 30 * 60 * 1000;
@@ -185,7 +185,7 @@ async function generateWith(ctx: { llm?: unknown }, once: GenerateOnce): Promise
         }),
   );
 
-  const deadline = AbortSignal.timeout(TIMEOUT_MS);
+  const deadline = AbortSignal.timeout(CHAT_TIMEOUT_MS);
   // 仅当模型声明支持 reasoning effort（含 "off"）时才传，否则省略：
   // 无 reasoning 元数据的模型显式传 off 会被 dsh-llm 判为 UNSUPPORTED_REASONING_EFFORT，
   // 折叠成空流（表现为「模型未返回文本」）。
@@ -205,6 +205,8 @@ async function generateWith(ctx: { llm?: unknown }, once: GenerateOnce): Promise
     model: sel.model,
     // 调用身份（见 llm-call.ts）：缺它时 opencode-go 回 400
     sessionId: PET_CALL_IDENTITY,
+    // 调用性质（见 llm-call.ts）：声明为辅助调用，代理据此不再按 system 指纹另开会话
+    purpose: PET_CHAT_PURPOSE,
     messages: [
       ...historyMessages,
       createUserMessage({

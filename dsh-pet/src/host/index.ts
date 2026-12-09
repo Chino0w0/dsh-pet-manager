@@ -15,6 +15,7 @@ import { registerBalanceCommand } from './plugin/command-balance.ts';
 import { registerSessionWatch } from './plugin/session-watch.ts';
 import { createDesktopHelper } from './plugin/desktop-helper.ts';
 import { createBalancePoll } from './plugin/balance-poll.ts';
+import { createSpaceChat } from './plugin/space-chat.ts';
 import { createChatMemory } from './plugin/chat-memory.ts';
 import { generateChat } from './chat.ts';
 import { ensurePowerContextMemory } from './memory/powercontext.ts';
@@ -22,8 +23,16 @@ import { createSessionNotify } from './plugin/session-notify.ts';
 import { createPetLookup } from './plugin/pet-lookup.ts';
 import { createDownloadReport } from './plugin/download-report.ts';
 import { createWorkStatusBridge } from './plugin/work-status-bridge.ts';
-import { registerTodoReminders } from './plugin/todo-reminders.ts';
-import { DEEPSEEK_OFFICIAL_PROVIDER_ID } from './balance/providers/deepseek-official.ts';
+import { pickReminderSpeaker, registerTodoReminders } from './plugin/todo-reminders.ts';
+import { createManagerService, ManagerAiError } from '../manager/index.ts';
+import {
+  DEEPSEEK_OFFICIAL_PROVIDER_ID,
+  ensureDeepseekOfficialProvider,
+} from './balance/providers/deepseek-official.ts';
+import { ensureDeepseekAccountProvider } from './balance/providers/deepseek-account.ts';
+import { ensureCommandCodeProvider } from './balance/providers/commandcode.ts';
+import { ensureOpencodeGoProvider } from './balance/providers/opencode-go.ts';
+import { listBalanceProviders } from './balance/index.ts';
 import { ensureDeepseekAsrProvider } from './voice/builtin-deepseek-asr.ts';
 import { ensureDeepseekTtsProvider } from './voice/builtin-deepseek-tts.ts';
 import { ensureDshSpeechProvider } from './voice/builtin-dsh.ts';
@@ -95,7 +104,7 @@ export function apply(ctx: any): void {
     return typeof city === 'string' && city.trim() !== '' ? city.trim() : undefined;
   });
   const chatMemory = createChatMemory({ ctx, configPaths, log, memeDirsFor, playback, state, userRoot });
-  const { lastWhisperAt, publishWhisper, publishSleepTalk, chatWithPet, getActivePetId, setActivePetId } = chatMemory;
+  const { lastWhisperAt, publishWhisper, publishSleepTalk, getActivePetId, setActivePetId } = chatMemory;
 
   const balancePoll = createBalancePoll({ ctx, configPaths, getActivePetId, log, state, standaloneAiBalance });
   const { effectivePetList, balancePeriodSec, whisperPeriodSec, refreshBalance, resolveActivePetId, petDisplayName } =
@@ -103,6 +112,82 @@ export function apply(ctx: any): void {
 
   // 待办清单：一份用户级数据（不分宠物），落盘在插件数据根；提醒循环与 /todos 路由共用同一个实例。
   const todos = new TodoStore({ file: join(userRoot, TODO_FILE_NAME), log });
+
+  // 电脑管家：统一装配监控联动、清理、文件整理、系统控制与 AI Skills；
+  // 桌宠联动气泡与动作严格尊重睡觉状态和第三方占用锁，卸载时经 ctx.effect 停止所有定时器。
+  let managerWorkResetTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearManagerWorkResetTimer = (): void => {
+    if (managerWorkResetTimer !== null) {
+      clearTimeout(managerWorkResetTimer);
+      managerWorkResetTimer = null;
+    }
+  };
+  const manager = createManagerService({
+    dataDir: userRoot,
+    hostModelLabel: () => {
+      const selected = ctx.agentDefaultModel.currentSelection();
+      return (selected.provider || '未配置服务商') + ' / ' + (selected.model || '未配置模型');
+    },
+    hostCall: async (system, user) => {
+      const result = await generateChat({
+        ctx,
+        system,
+        history: [],
+        userText: user,
+        pool: [],
+        actions: [],
+      });
+      if (result.ok) return result.text;
+      throw new ManagerAiError(
+        result.reason === 'provider-missing' ? 'host-unavailable' : 'upstream-error',
+        result.message ?? (result.reason === 'provider-missing' ? 'DSH 宿主未配置可用模型' : '宿主模型调用失败'),
+      );
+    },
+    onPetLinkage: (directive) => {
+      const speaker = pickReminderSpeaker(
+        effectivePetList(),
+        (petId) => lock.locked(petId),
+        (petId) => sleep.sleeping(petId),
+      );
+      if (speaker === null) return;
+      state.writePet(speaker, 'say', { text: directive.text, duration: 12_000, anim: true });
+      const seq = nextExternalWorkSeq();
+      workStatus.setState(EXTERNAL_WORK_SESSION, directive.workState, seq);
+      workStatus.setTask(EXTERNAL_WORK_SESSION, directive.text);
+      publishWorkStatus();
+      clearManagerWorkResetTimer();
+      managerWorkResetTimer = setTimeout(() => {
+        managerWorkResetTimer = null;
+        if (workStatus.taskOf(EXTERNAL_WORK_SESSION) === directive.text && workStatus.clear(EXTERNAL_WORK_SESSION)) {
+          publishWorkStatus();
+        }
+      }, 15_000);
+      managerWorkResetTimer.unref?.();
+    },
+    onFocusRest: (event) => {
+      const speaker = pickReminderSpeaker(
+        effectivePetList(),
+        (petId) => lock.locked(petId),
+        (petId) => sleep.sleeping(petId),
+      );
+      if (speaker === null) return;
+      state.writePet(speaker, 'say', { text: event.message, duration: 15_000, anim: true });
+    },
+  });
+  ctx.effect(
+    () => () => {
+      clearManagerWorkResetTimer();
+      manager.dispose();
+    },
+    'dsh-pet: manager',
+  );
+
+  const chatWithPet = createSpaceChat({
+    ctx,
+    snapshot: () => manager.space.snapshot(),
+    ordinary: chatMemory.chatWithPet,
+    say: (petId, text) => state.writePet(petId, 'say', { text, anim: false }),
+  });
 
   const desktopHelper = createDesktopHelper({
     ctx,
@@ -114,7 +199,14 @@ export function apply(ctx: any): void {
     // 惰性取用：handlePetRoute 在下方装配，Helper 只在启动/收请求时才真正调用它
     getHandlePetRoute: () => httpRoute.handlePetRoute,
   });
-  const { startHelper, stopHelper, markDisposed } = desktopHelper;
+  const { startHelper, stopHelperAndWait, markDisposed } = desktopHelper;
+
+  // 内置余额服务商与第三方走同一条注册路径：先登记，查询与目录才解析得到。
+  // 登记顺序即 `GET /balance/providers` 的展示顺序，内置因此排在第三方前面。
+  ensureOpencodeGoProvider();
+  ensureCommandCodeProvider();
+  ensureDeepseekOfficialProvider();
+  ensureDeepseekAccountProvider();
 
   // 内置语音实现与第三方走同一条注册路径：先登记，两个服务才解析得到各自的实现。
   // 识别那侧惰性依赖宿主服务，没装语音输入插件也能登记——调用时才回 unsupported。
@@ -172,6 +264,7 @@ export function apply(ctx: any): void {
     ...petLookup,
     ...workStatusBridge,
     ...chatMemory,
+    chatWithPet,
     ...balancePoll,
     ...desktopHelper,
     ...sessionNotify,
@@ -202,14 +295,18 @@ export function apply(ctx: any): void {
         return typeof provider === 'string' && provider ? provider : undefined;
       },
     }),
+    // 余额服务商目录：设置页据此渲染下拉，配置项 balanceProvider 的取值就来自它
+    balance: { list: listBalanceProviders },
     // 长期记忆实现目录：设置页据此渲染下拉，配置项 memoryProvider 的取值就来自它
     memory: { list: listChatMemoryProviders },
+    manager,
   };
   const httpRoute = createHttpRoute(deps);
   registerHttpRoute(ctx, httpRoute.handlePetRoute);
 
   registerSessionWatch({
     ctx,
+    isAutomationSilent: () => readAllConfig(configPaths).main?.automationSilent === true,
     cancelTerminalCleanup,
     lastTodoText,
     lastReplyText,
@@ -233,6 +330,7 @@ export function apply(ctx: any): void {
     lastWhisperAt,
     lock,
     log,
+    pageVisibility: setup.pageVisibility,
     publishWhisper,
     publishSleepTalk,
     refreshBalance,
@@ -266,7 +364,7 @@ export function apply(ctx: any): void {
     playback,
     state,
     stopDownloadSlotTimer,
-    stopHelper,
+    stopHelperAndWait,
     stopWorkStatusFlush,
   });
 

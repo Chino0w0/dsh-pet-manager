@@ -15,6 +15,17 @@ const ACTIVITY_SLOTS = 5;
 /** 天气城市覆盖的最大长度：再长不可能是个地名。 */
 const ENVIRONMENT_CITY_MAX_LENGTH = 32;
 
+/** 服务商 id 的最大长度：注册要求小写 kebab-case，再长不可能是一个 id。 */
+const PROVIDER_ID_MAX_LENGTH = 64;
+
+/** 唤起协议名：只认 `scheme` 本身，不接受整条 URL——这个配置项不能变成「打开任意 URL」的开关。 */
+const REVEAL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}$/;
+
+/** 动画名池校验：数组里每项都得是非空字符串；空数组合法（= 该功能关闭）。 */
+function animNamePoolValid(value: unknown): boolean {
+  return Array.isArray(value) && value.every((name) => typeof name === 'string' && name.length > 0);
+}
+
 /** animations 段完整性校验（与旧 assertAnimationsHost 同一套规则；不 throw，非法返回 false） */
 function animationsValid(a: unknown): boolean {
   if (!a || typeof a !== 'object') return false;
@@ -58,6 +69,8 @@ function animationsValid(a: unknown): boolean {
   // baifan 可选：没写 = 该条目没有这个玩法。写了才校验形状——槽位数不对会让玩法
   // 按位置取到 undefined，表现成「点了没反应」，比不配更难解释。
   if (anims.baifan !== undefined && !activitySlotsValid(anims.baifan)) return false;
+  // impacts 可选：撞击动画池，不写或空数组 = 没有撞击动画。写了就必须是动画名数组。
+  if (anims.impacts !== undefined && !animNamePoolValid(anims.impacts)) return false;
   // sleep 可选：pet pack 不写也合法（不同角色的睡觉素材不一样，不能强求）。
   // 写了才校验形状——一个空套或空段会让状态机「进去了但没动画播」，比不配更难解释。
   return anims.sleep === undefined || sleepValid(anims.sleep);
@@ -101,7 +114,8 @@ function weightsValid(w: unknown): boolean {
 
 /** physics 段校验：gravity ≥ 0（0 = 无重力，合法）、restitution ∈ [0,1]、groundFriction ≥ 0（均为有限数字）、
  *  ceilingBounce / petCollision 为布尔、throwPower > 0（有限数字）。
- *  hapticEnabled / tiltGravity / shakeThrow / dragSpring 为可选布尔（旧配置没有这几个键）。 */
+ *  hapticEnabled / tiltGravity / shakeThrow / dragSpring / impactAnimEnabled / flightTilt 为可选布尔
+ *  （旧配置没有这几个键）。 */
 export function physicsValid(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false;
   const p = value as Record<string, unknown>;
@@ -126,7 +140,9 @@ export function physicsValid(value: unknown): boolean {
     (p.hapticEnabled === undefined || typeof p.hapticEnabled === 'boolean') &&
     (p.tiltGravity === undefined || typeof p.tiltGravity === 'boolean') &&
     (p.shakeThrow === undefined || typeof p.shakeThrow === 'boolean') &&
-    (p.dragSpring === undefined || typeof p.dragSpring === 'boolean')
+    (p.dragSpring === undefined || typeof p.dragSpring === 'boolean') &&
+    (p.impactAnimEnabled === undefined || typeof p.impactAnimEnabled === 'boolean') &&
+    (p.flightTilt === undefined || typeof p.flightTilt === 'boolean')
   );
 }
 
@@ -200,6 +216,12 @@ export function topFieldValid(key: string, value: unknown): boolean {
     case 'clickSoundEnabled':
       // 点击音效开关（全局布尔，只读 main 条目）：与 notificationsEnabled 同一套校验
       return typeof value === 'boolean';
+    case 'nameTooltipEnabled':
+      // 悬浮名字提示开关（全局布尔，只读 main 条目）：与 clickSoundEnabled 同一套校验
+      return typeof value === 'boolean';
+    case 'automationSilent':
+      // 自动化任务静默开关（全局布尔）：只作用于定时任务投递开启的轮次
+      return typeof value === 'boolean';
     case 'whisperImageEnabled':
       return typeof value === 'boolean';
     case 'voiceEnabled':
@@ -224,6 +246,10 @@ export function topFieldValid(key: string, value: unknown): boolean {
     case 'speechProvider':
       // 识别实现 id；只验形态，存在性由 hear 解析时判——配置校验拿不到运行时注册表
       return typeof value === 'string' && value.trim().length > 0;
+    case 'balanceProvider':
+      // 余额服务商 id；空串合法（= 跟随当前对话用的服务商），所以不判非空。
+      // 只验形态与长度，存在性由余额查询解析时判——配置校验拿不到运行时注册表
+      return typeof value === 'string' && value.trim() === value && value.length <= PROVIDER_ID_MAX_LENGTH;
     case 'memory':
       // 长期记忆段：整段校验，形状不对就整段回默认（不逐子键补）
       return memoryValid(value);
@@ -231,6 +257,9 @@ export function topFieldValid(key: string, value: unknown): boolean {
       // 天气城市覆盖：空串合法（= 跟随 IP 自动定位），所以不判非空；
       // 只限长度——再长不可能是个地名，而地名能不能查到是上游的事，不该在这里预判
       return typeof value === 'string' && value.trim().length <= ENVIRONMENT_CITY_MAX_LENGTH;
+    case 'revealScheme':
+      // 唤起协议名（全局，只读 main）：写协议名，不写 `dsh://open` 整条 URL
+      return typeof value === 'string' && REVEAL_SCHEME_PATTERN.test(value);
     case 'chatImageEnabled':
       return typeof value === 'boolean';
     case 'chatAnimationEnabled':
@@ -242,6 +271,8 @@ export function topFieldValid(key: string, value: unknown): boolean {
       return typeof value === 'boolean';
     case 'animations':
       return animationsValid(value);
+    case 'menu':
+      return menuValid(value);
     case 'animationWeights':
       return weightsValid(value);
     case 'eventsRefreshSec':
@@ -265,6 +296,17 @@ export function topFieldValid(key: string, value: unknown): boolean {
     default:
       return true;
   }
+}
+
+/**
+ * 一级菜单选显字段校验：字符串数组，元素非空。
+ *
+ * 只验形状不验键：键是各端拼菜单时才知道的（桌面端有网页端没有的项），
+ * 未知键由消费端静默忽略——写错一个键不该让整份配置回退。
+ */
+function menuValid(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  return value.every((item) => typeof item === 'string' && item.trim() !== '');
 }
 
 /**

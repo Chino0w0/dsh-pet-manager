@@ -8,7 +8,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildMoreBranch, isSleepAllowedAction, readMenuItems } from './tree.ts';
+import { balanceProvidersBranch, buildMoreBranch, isSleepAllowedAction, readMenuItems } from './tree.ts';
 
 describe('isSleepAllowedAction —— 睡着时仍然放行的动作', () => {
   test('睡觉 / 起来 / 维护类 / 第三方菜单项放行', () => {
@@ -18,11 +18,34 @@ describe('isSleepAllowedAction —— 睡着时仍然放行的动作', () => {
   });
 
   test('打扰类一律不放行（对话 / 碎碎念 / 余额 / 待办 / 动作点播）', () => {
-    for (const action of ['chat', 'whisper', 'show-balance', 'todo']) {
+    for (const action of ['chat', 'whisper', 'show-balance', 'show-balance-provider', 'todo']) {
       assert.equal(isSleepAllowedAction(action), false, action + ' 应被拒');
     }
     // 点播动画的叶子只有 anim、没有 action
     assert.equal(isSleepAllowedAction(undefined), false);
+  });
+});
+
+describe('balanceProvidersBranch —— 「查询列表」：按注册顺序列出余额服务商', () => {
+  test('没有注册的服务商 → null（菜单里不出现空子菜单）', () => {
+    assert.equal(balanceProvidersBranch([]), null);
+  });
+
+  test('一项 = 一个叶子，label 用展示名、provider 带 id', () => {
+    assert.deepEqual(
+      balanceProvidersBranch([
+        { id: 'commandcode', name: 'Command Code' },
+        { id: 'opencode-go', name: 'OpenCode Go' },
+      ]),
+      {
+        id: 'balance-list',
+        label: '查询列表',
+        children: [
+          { label: 'Command Code', action: 'show-balance-provider', provider: 'commandcode' },
+          { label: 'OpenCode Go', action: 'show-balance-provider', provider: 'opencode-go' },
+        ],
+      },
+    );
   });
 });
 
@@ -37,6 +60,7 @@ describe('buildMoreBranch —— 「更多」：label 唯一平铺，重名收�
       { owner: '小游戏', label: '弹弓' },
     ];
     assert.deepEqual(buildMoreBranch(items), {
+      id: 'more',
       label: '更多',
       children: [
         { label: '今日积分', action: 'third-party', owner: '状态桥' },
@@ -51,6 +75,7 @@ describe('buildMoreBranch —— 「更多」：label 唯一平铺，重名收�
       { owner: '插件B', label: '签到' },
     ];
     assert.deepEqual(buildMoreBranch(items), {
+      id: 'more',
       label: '更多',
       children: [
         { label: '插件A', children: [{ label: '签到', action: 'third-party', owner: '插件A' }] },
@@ -67,6 +92,7 @@ describe('buildMoreBranch —— 「更多」：label 唯一平铺，重名收�
       { owner: '插件B', label: '查积分' },
     ];
     assert.deepEqual(buildMoreBranch(items), {
+      id: 'more',
       label: '更多',
       children: [
         {
@@ -94,6 +120,7 @@ describe('buildMoreBranch —— 「更多」：label 唯一平铺，重名收�
       { owner: '插件B', label: '签到' },
     ];
     assert.deepEqual(buildMoreBranch(items), {
+      id: 'more',
       label: '更多',
       children: [
         { label: '插件A', children: [{ label: '签到', action: 'third-party', owner: '插件A' }] },
@@ -111,10 +138,12 @@ describe('buildMoreBranch —— 「更多」：label 唯一平铺，重名收�
       ],
     };
     assert.deepEqual(buildMoreBranch(readMenuItems(data, 'desktop')), {
+      id: 'more',
       label: '更多',
       children: [{ label: '签到', action: 'third-party', owner: '插件B' }],
     });
     assert.deepEqual(buildMoreBranch(readMenuItems(data, 'web')), {
+      id: 'more',
       label: '更多',
       children: [{ label: '签到', action: 'third-party', owner: '插件A' }],
     });

@@ -7,12 +7,15 @@
  */
 import { mkdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { HELPER_QUIT_REQUEST_MS, HELPER_QUIT_WAIT_MS, requestHelperQuit } from './quit.ts';
 import { BRIDGE_PREFIX } from './bridge.ts';
 import type { BridgeHandler, BridgeRequest, BridgeResponse } from './bridge.ts';
 import { defaultHelperMain, defaultLaunch, dshHomeDir, readElectronVersion, shouldForceXWayland } from './electron.ts';
 import {
   HELPER_STABLE_MS,
   HELPER_STOP_TIMEOUT_MS,
+  waitChildExitWithin,
   waitForChildExit,
   RESTART_BASE_MS_DEFAULT,
   RESTART_MAX_FAILURES_DEFAULT,
@@ -97,12 +100,18 @@ export class HelperProcess {
   declare private lastStartAt: number;
   /** stdout 按行缓冲（协议行按 \n 切分）。用 declare + 构造器赋值，避免类字段降级出外部 helper */
   declare private stdoutBuffer: string;
+  /** stderr 按行缓冲：bridge 回调地址只出现一次，data 事件不保证按行切分 */
+  declare private stderrBuffer: string;
   /** 最近一次拉起的运行时身份（可执行文件路径与版本）：崩溃与熔断日志都要带它 */
   declare private launchIdentity: string;
   /** 是否已经因为「沙箱初始化失败」改用过 `--no-sandbox`（只退一次） */
   declare private hasSandboxFallbackApplied: boolean;
   /** 当前子进程有没有写过非空白 stdout/stderr：有输出说明 JS 已经跑过，秒退就不能赖沙箱 */
   declare private hasChildOutput: boolean;
+  /** helper 的 bridge 回调地址（`http://127.0.0.1:<port>/respond`）：/quit 就发到这个端口的兄弟路径 */
+  declare private callbackUrl: string;
+  /** 本次拉起的退出令牌：helper 只接受带这个头的 /quit，防止本机别的进程随手关掉桌宠 */
+  declare private callbackToken: string;
 
   constructor(options: HelperOptions = {}, logger: Logger = console) {
     this.options = options;
@@ -113,9 +122,12 @@ export class HelperProcess {
     this.restartFailures = 0;
     this.lastStartAt = 0;
     this.stdoutBuffer = '';
+    this.stderrBuffer = '';
     this.launchIdentity = '';
     this.hasSandboxFallbackApplied = false;
     this.hasChildOutput = false;
+    this.callbackUrl = '';
+    this.callbackToken = '';
   }
 
   /** 拉起子进程；已有子进程在跑或正在停止时直接返回现有句柄。 */
@@ -140,6 +152,10 @@ export class HelperProcess {
       );
     }
     this.hasChildOutput = false;
+    // 每次拉起换一把退出令牌，并把上一轮的旧回调地址丢掉：端口是随机分配的，旧地址指向已死的进程
+    const callbackToken = randomBytes(16).toString('hex');
+    this.callbackToken = callbackToken;
+    this.callbackUrl = '';
     // 版本只在这里读一次：崩溃时退出码能说明「怎么死的」，说明不了「死的哪个版本」，而那才是排障入口
     this.launchIdentity = electronIdentity(command);
 
@@ -154,7 +170,8 @@ export class HelperProcess {
       // macOS/Linux 非有不可：Windows 上 libuv 会把子进程放进带 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
       // 的 job 对象，宿主一退出内核就顺手杀掉；POSIX 没有这层兜底，helper 会一直留着。
       // 环境变量统一经 helperSpawnEnv 构造：它会删掉会劫持 Electron 启动模式的 ELECTRON_RUN_AS_NODE。
-      env: helperSpawnEnv(process.pid, this.options.env),
+      // DSH_PET_CALLBACK_TOKEN：helper 用它校验 /quit 请求头，只有宿主能请它优雅退出（销毁托盘）。
+      env: helperSpawnEnv(process.pid, { ...this.options.env, DSH_PET_CALLBACK_TOKEN: callbackToken }),
       stdio: ['pipe', 'pipe', 'pipe'], // stdin 也要：bridge 协议响应回写（main.js 请求经 stdout 上来）
       windowsHide: true,
     });
@@ -199,10 +216,19 @@ export class HelperProcess {
       this.onStdoutChunk(text);
     });
     child.stderr.on('data', (chunk) => {
-      const line = String(chunk).trim();
-      if (helperOutputIsMeaningful(line)) {
-        this.hasChildOutput = true;
-        this.logger.warn?.(`[dsh-pet desktop helper] ${line}`);
+      this.stderrBuffer += String(chunk);
+      let nl: number;
+      while ((nl = this.stderrBuffer.indexOf('\n')) >= 0) {
+        const line = this.stderrBuffer.slice(0, nl).trim();
+        this.stderrBuffer = this.stderrBuffer.slice(nl + 1);
+        if (!line) continue;
+        // 回调地址只在 stderr 上、且只在 ready 之后出现一次：抓到它才有资格请 helper 优雅退出
+        const callback = /bridge callback: (http:\/\/127\.0\.0\.1:\d+)\/respond/.exec(line);
+        if (callback) this.callbackUrl = `${callback[1]}/respond`;
+        if (helperOutputIsMeaningful(line)) {
+          this.hasChildOutput = true;
+          this.logger.warn?.(`[dsh-pet desktop helper] ${line}`);
+        }
       }
     });
     child.stdin?.on('error', () => {
@@ -241,6 +267,8 @@ export class HelperProcess {
       return;
     }
     if (typeof req.id !== 'number') return;
+    // 备用来源：stderr 那行可能被日志级别吞掉或来得晚，请求行里的 cb 是同一个地址
+    if (typeof req.cb === 'string' && /^https?:[/][/]/.test(req.cb)) this.callbackUrl = req.cb;
     try {
       // bridgeHandler 返回完整 BridgeResponse（含 id）；异常时兜底 500
       const resp = await this.options.bridgeHandler(req);
@@ -277,14 +305,19 @@ export class HelperProcess {
     }
   }
 
-  /** 停止 helper：发 SIGTERM 即返回，不等它退出。宿主退出 / 插件卸载路径用它——宿主马上就没了
-   *  （Windows 有 job 对象、POSIX 有 helper 自己的 host-liveness 兜底）。
-   *  停止后要立刻重启的场景必须用 stopAndWait()，否则新旧进程会短暂重叠。 */
-  stop(reason = 'plugin-disposed'): void {
+  /** 置停止位并清重启定时器：之后子进程 exit 不得再被当成崩溃重启。 */
+  private beginStop(reason: string): void {
     this.stopping = true;
     if (this.restartTimer) clearTimeout(this.restartTimer);
     this.restartTimer = undefined;
     this.logger.debug?.(`dsh-pet desktop helper stopping (${reason})`);
+  }
+
+  /** 停止 helper：发 SIGTERM 即返回，不等它退出。宿主退出 / 插件卸载路径用它——宿主马上就没了
+   *  （Windows 有 job 对象、POSIX 有 helper 自己的 host-liveness 兜底）。
+   *  停止后要立刻重启的场景必须用 stopAndWait()，否则新旧进程会短暂重叠。 */
+  stop(reason = 'plugin-disposed'): void {
+    this.beginStop(reason);
     const child = this.child;
     if (!child) return;
     child.kill();
@@ -293,16 +326,51 @@ export class HelperProcess {
   /**
    * 停止 helper 并等它真正退出：只发一次 SIGTERM 就 spawn 新进程是不行的——Electron 收到 SIGTERM 后
    * 关窗、销毁 GPU/动画合成器是异步的（几百 ms 起），旧窗口（旧大小）还没消失、新窗口已经画出来，
-   * 桌面上会短暂出现「两只宠物」。所以：① 先置 `stopping`（由 stop() 完成），守护逻辑不得把这次主动
-   * 停止误判成崩溃去自动重启；② 只等 `exit` 不等 `close`——stdio 管道关闭远早于进程真正退出；③ 超时
-   * （默认 3s）升级 SIGKILL，再给 1s 宽限，仍未退出就放弃等待，配置保存绝不能被无限挂住。
+   * 桌面上会短暂出现「两只宠物」。所以：① 先置 `stopping`（由 beginStop() 完成），守护逻辑不得把这次
+   * 主动停止误判成崩溃去自动重启；② 先请它自己退（POST /quit）：Windows 上 kill() 是 TerminateProcess，
+   * 信号到不了 JS，before-quit 不跑、托盘图标没人删——重启几次通知区就多几个「幽灵图标」；③ 只等
+   * `exit` 不等 `close`——stdio 管道关闭远早于进程真正退出；④ `timeoutMs` 是整段停止的总预算：请退
+   * 请求、等它自己退、等 kill 生效都从同一 deadline 扣；预算耗尽后升级 SIGKILL 再给 1s 宽限，
+   * 配置保存绝不能被无限挂住。
    */
   async stopAndWait(reason = 'plugin-disposed', timeoutMs = HELPER_STOP_TIMEOUT_MS): Promise<void> {
-    this.stop(reason);
+    this.beginStop(reason);
     const child = this.child;
     if (!child) return;
-    await waitForChildExit(child, timeoutMs, () => {
-      this.logger.warn?.(`dsh-pet desktop helper 未在 ${timeoutMs}ms 内退出，升级 SIGKILL（${reason}）`);
+    // timeoutMs 是整段停止的总预算：请退、等它自己退、等 kill 生效都从这里扣，不能各算各的
+    const deadline = Date.now() + timeoutMs;
+    const remaining = (): number => Math.max(0, deadline - Date.now());
+    // 没有地址/令牌时同步跳过、直接硬杀：请退路径不能引入额外微任务——下面的定时器被测试用
+    // mock timers 同步推进，多一个 await 就会让 SIGKILL 定时器注册晚于 tick。
+    // requestHelperQuit 自己也会判空（公共 API 的防御），这里短路只为时序，不是重复校验。
+    const canRequestQuit = Boolean(this.callbackUrl && this.callbackToken);
+    const accepted = canRequestQuit
+      ? await requestHelperQuit({
+          callbackUrl: this.callbackUrl,
+          token: this.callbackToken,
+          timeoutMs: Math.max(1, Math.min(HELPER_QUIT_REQUEST_MS, remaining())),
+        })
+      : false;
+    if (!canRequestQuit) {
+      // 没有回调地址/令牌（helper 还没上报，或不是 bridge 模式）：硬杀是预期路径，不算异常
+      this.logger.debug?.(`dsh-pet desktop helper 无回调地址/令牌，直接硬杀（${reason}）`);
+    } else if (!accepted) {
+      // 有地址却没收理：端口没起好、令牌对不上或请求被拦。这条必须能看见，否则只能靠 SIGKILL 反推
+      this.logger.warn?.(`dsh-pet desktop helper 请退失败，退回硬杀（${reason}）`);
+    }
+    if (accepted) {
+      await waitChildExitWithin(child, Math.min(HELPER_QUIT_WAIT_MS, remaining()));
+      // exit 处理器已把 this.child 清空 = 它自己退干净了，托盘也已销毁
+      if (this.child !== child) return;
+    }
+    try {
+      child.kill();
+    } catch {
+      /* 已经退出了 */
+    }
+    const killBudget = remaining();
+    await waitForChildExit(child, killBudget, () => {
+      this.logger.warn?.(`dsh-pet desktop helper 未在 ${killBudget}ms 内退出，升级 SIGKILL（${reason}）`);
       try {
         child.kill('SIGKILL');
       } catch {

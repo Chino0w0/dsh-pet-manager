@@ -70,10 +70,11 @@ export const pt: Record<Key, string> = {
     'Vale só para este pet. Vazio = segue a persona da entrada — o texto cinza na caixa é exatamente isso. O system enviado ao modelo = este texto + uma linha "seu nome é <nome>" anexada automaticamente + o contexto de hora atual, então não repita o nome nem a data aqui.',
   personaCount: '{n} caracteres',
   balanceEnabled: 'Saldo',
-  balanceEnabledHint: 'Quando ativado, este pet toca as animações de saldo e mostra o balão de saldo.',
+  balanceEnabledHint:
+    'Quando ativado, este pet toca a animação de saldo e mostra o balão; o saldo é atualizado em segundo plano por temporizador (30 min por padrão). Desligado = sem atualização automática; o clique direito continua funcionando.',
   whisperEnabled: 'Sussurro',
   whisperEnabledHint:
-    'Quando ativado, este pet gera uma frase com IA periodicamente e toca a animação de sussurro (persona = o campo abaixo; vazio segue a entrada).',
+    'Quando ativado, este pet gera uma frase com IA periodicamente e toca a animação de sussurro (persona = o campo abaixo; 5 min por padrão); desligado também para o falar dormindo.',
   workStatusEnabled: 'Status de trabalho',
   workStatusEnabledHint:
     'Quando ativado, este pet segue o estado de trabalho do DSH: pensando / trabalhando / aguardando confirmação / concluído / erro trocam a animação e mostram balões (o pool fica na configuração de topo; apenas escuta, sem chamar o modelo).',
@@ -140,6 +141,12 @@ export const pt: Record<Key, string> = {
   notifyWhenFocusedToggle: 'Avisar também em foco',
   notifyWhenFocusedToggleHint:
     'Mostra avisos e lê o status do trabalho também quando esta página está visível e a janela está em foco. Desligado por padrão — ligue se não quiser perder conclusões e erros enquanto olha a janela.',
+  nameTooltipToggle: 'Nome ao passar o mouse',
+  nameTooltipToggleHint:
+    'Mostra o nome quando o ponteiro passa sobre o pet (substitui a dica nativa). Desligado = só o pet: área de clique, arrasto e menu de contexto continuam iguais, e o nome acessível (aria-label) é mantido. Vale para o navegador e para a janela do desktop.',
+  automationSilentToggle: 'Silenciar tarefas agendadas',
+  automationSilentToggleHint:
+    'As rodadas iniciadas por tarefas agendadas ficam totalmente silenciosas: sem estado de trabalho, sem voz e sem notificações. Suas próprias mensagens não são afetadas. Desativado por padrão.',
   clickSoundToggle: 'Som de clique',
   clickSoundToggleHint:
     'Toca o som de clique embutido (assets/sound/click-duck.wav, volume 0.5) quando o pet é clicado; cliques repetidos em até 100ms tocam uma vez só, então vários pets não empilham som. Desligue para silêncio total. Gravado na configuração do usuário junto com o "Salvar".',
@@ -189,12 +196,27 @@ export const pt: Record<Key, string> = {
   optimizeQuery: 'Otimização de consulta',
   optimizeQueryHint:
     'Ativado, um modelo reescreve sua frase como consulta de busca e anexa os dois últimos turnos para resolver referências. Desativado por padrão: referências costumam apontar para o que acabou de ser dito, e esses turnos já estão no histórico.',
+  balanceTitle: 'Saldo',
+  balanceHint: 'Qual provedor consulta o saldo; por padrão segue o provedor de conversa atual.',
+  balanceProviderLabel: 'Provedor do saldo',
+  balanceProviderHint:
+    'Qual provedor consulta o saldo. Por padrão segue o provedor de conversa e reutiliza a chave salva dele; ao escolher um específico, usa a chave salva desse provedor. As opções vêm dos provedores registrados, então só aparecem mais com plugins de saldo de terceiros.',
+  balanceProviderFollow: 'Seguir o provedor de conversa',
   speechProviderLabel: 'Reconhecimento de voz',
   speechProviderHint:
     'Qual implementação transcreve a gravação. Mais de uma opção aparece apenas com o plugin de entrada de voz instalado; a escolha é salva e um provedor ausente falha em vez de trocar sozinho.',
   voiceVolumeLabel: 'Volume',
   voiceVolumeHint:
     'Volume de reprodução em decimal 0–1: 1 é o volume máximo (100%) e 0 silencia. Altera apenas a intensidade e não sintetiza o áudio de novo, então ajustá-lo não custa nada extra. Os quatro tipos de fala compartilham este mesmo volume.',
+  menuTitle: 'Menu de contexto',
+  menuHint:
+    'Apenas o primeiro nível: um clique oculta e outro adiciona de volta no fim; arraste a alça ⠿ para ordenar. Pools de ações e imagens soltas não mudam.',
+  menuSummary: '{n} ativos',
+  menuShown: 'Mostrados',
+  menuHidden: 'Ocultos',
+  menuReset: 'Restaurar',
+  menuDesktop: 'Desktop',
+  menuGrip: 'Arrastar para ordenar',
   environmentTitle: 'Ambiente e localização',
   environmentHint: 'Qual cidade é usada para a previsão do tempo. As alterações são gravadas com «Salvar».',
   environmentCityLabel: 'Cidade',
@@ -203,6 +225,9 @@ export const pt: Record<Key, string> = {
   environmentDetect: 'Detectar',
   environmentDetected: 'Preenchido: {city}',
   environmentDetectFailed: 'Falha na detecção — informe a cidade manualmente',
+  cardReset: 'Restaurar padrões',
+  confirmReset:
+    'Restaurar padrões? Os campos deste cartão voltarão aos padrões incluídos e serão salvos imediatamente; suas alterações neste cartão serão perdidas.',
   physicsTitle: 'Física (sensação de arrastar e arremessar)',
   physicsHint:
     'Padrão global, compartilhado por todos os pets (um pet pack pode sobrescrever no arquivo do próprio tipo); gravado na configuração do usuário ao "Salvar" (nunca na hora). No navegador vale na hora; no desktop vale quando o "Salvar" recarrega as janelas do pet.',
@@ -225,9 +250,15 @@ export const pt: Record<Key, string> = {
     'Desligado, o arremesso pode sair pelo topo da tela (a gravidade ainda traz o pet de volta)',
   physicsPetCollision: 'Colisão entre pets',
   physicsPetCollisionHint: 'Um pet em voo quica nos outros com conservação de momento (massa ∝ tamanho²)',
+  physicsImpactAnim: 'Animação de impacto',
+  physicsImpactAnimHint:
+    'Ao bater na borda da tela ou da janela, ou em outro pet, reproduz uma animação aleatória de animations.impacts (a que está a tocar não é interrompida)',
   physicsDragSpring: 'Seguir com mola',
   physicsDragSpringHint:
     'Ligado (padrão): uma mola sobreamortecida segue o ponteiro, o pet fica um pouco atrás e o toque é suave. Desligado: seguir rígido em tempo real, o pet gruda no cursor. A força de arremesso não muda.',
+  physicsFlightTilt: 'Inclinação no voo',
+  physicsFlightTiltHint:
+    'Ligado (padrão): o corpo inclina na direção da velocidade e volta a ficar ereto ao pousar ou parar. Desligado: o corpo fica sempre ereto. Só a postura muda, não a trajetória.',
   physicsHaptic: 'Vibração ao colidir',
   physicsHapticHint:
     'Uma vibração por impacto (paredes, chão, teto, outros pets). Funciona no Chrome/Edge; não no iOS nem em navegadores WebView como o Via. O modo Não perturbe bloqueia o vibrador.',

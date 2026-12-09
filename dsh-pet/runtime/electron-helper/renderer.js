@@ -48,12 +48,17 @@ async function loadConfig() {
     confineToScreen: (merged && merged.main && merged.main.confineToScreen) === true,
     // 点击音效开关（全局一份，只读 main 条目；合并器已填内置默认 false = 静音）
     clickSoundEnabled: (merged && merged.main && merged.main.clickSoundEnabled) === true,
+    // 悬浮名字提示（全局一份，只读 main 条目；缺键按 true 处理 = 旧配置行为不变）
+    nameTooltipEnabled: (merged && merged.main && merged.main.nameTooltipEnabled) !== false,
     // 字体（全局一份，合并器已填内置默认）：字体族在此注入全局变量，字号由每只宠物按自己的尺寸算
     font: (merged && merged.main && merged.main.font) || S.DEFAULT_FONT,
     // 语音：音色与音量（缺省由共享层按默认音色 / 最大音量处理）
     voiceName: (merged && merged.main && merged.main.voiceName) || '',
     // 音量只在播放入口用，缺省由共享层按最大音量处理，这里不兜 1
     voiceVolume: merged && merged.main ? merged.main.voiceVolume : undefined,
+    // 唤窗口用的协议名（全局一份，只读 main 条目）：点「打开软件」/ 工作气泡时随 IPC 交给主进程。
+    // 缺键传空串，由主进程按空值回落成打开站点——这里不复制默认协议名。
+    revealScheme: (merged && merged.main && merged.main.revealScheme) || '',
   };
 }
 
@@ -140,6 +145,10 @@ if (window.petBridge && window.petBridge.onDisplays) {
 // 窗口内容区尺寸异常时按当前位置重新规整。
 // 守卫：拖拽/飞行/漫游中绝不重设位置——这三种状态下位置由输入或物理驱动，而 position() 会把
 // 宠物拉回 customPos。跨屏时 Windows 会因 WM_DPICHANGED 主动改窗口尺寸，不设防就会看到宠物跳回上一个落点。
+//
+// 第二道守卫（issue #403）：位置没变就不重发 setContentBounds。窗口骑在两块缩放不同的屏上时，
+// 系统会在带内翻转 backing scale，每次翻转都发一次 resize；而 position() 会原样再发一遍同一个
+// 矩形，又把翻转触发回来——一次翻转被放大成 ~17 次/秒的持续抖动。这里先比对落位，没变就跳过。
 window.addEventListener('resize', () => {
   for (const s of sprites) {
     if (s.dragState.active || s.throwRef !== null || s.moveRef !== null) continue;

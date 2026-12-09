@@ -25,17 +25,57 @@ Object.assign(PetSprite.prototype, {
   },
 
   /**
+   * 本帧窗口要用的左右余量：让窗口不跨「异缩放接缝」。
+   *
+   * 窗口横跨两块 scaleFactor 不同的屏时，Chromium 要给整窗选一个 backing scale 并在一条带内
+   * 逐次翻转，每次翻转都把窗口整体重投影（整窗瞬移，issue #403）。做法是收掉面向接缝那一侧
+   * 的余量，让窗口贴着本体收缩；配合 fitWindow 的钳制，窗口就整块落在一块屏里。
+   * 余量只影响气泡/弹窗的可画空间，收掉不影响本体。
+   *
+   * @returns 左右余量（px）。
+   */
+  effectiveSideMargins() {
+    const l0 = this.margin.l;
+    const r0 = this.margin.r;
+    const seams = CONFIG.scaleSeams;
+    if (!Array.isArray(seams) || seams.length === 0) return { l: l0, r: r0 };
+    const bodyLeft = this.pos.x;
+    const bodyRight = this.pos.x + this.size;
+    let l = l0;
+    let r = r0;
+    for (const sx of seams) {
+      if (bodyRight <= sx) {
+        // 本体整体在缝左侧：右侧余量若会伸过缝，收掉
+        if (bodyRight + r > sx) r = 0;
+      } else if (bodyLeft >= sx) {
+        // 本体整体在缝右侧：左侧余量若会伸过缝，收掉
+        if (bodyLeft - l < sx) l = 0;
+      } else {
+        // 本体自身跨缝：收掉面向缝的那一侧，让窗口尽量窄（带宽 ≈ 0.3×窗口宽），
+        // 另一侧保留，因为钳制/贴边还要靠它
+        if (bodyLeft < sx) r = 0;
+        else l = 0;
+      }
+    }
+    return { l, r };
+  },
+
+  /**
    * 算窗口落位并就地应用本体偏移；所有位移经 sendBounds 逐帧走到这里。
    *
    * @returns 窗口内容区（屏幕坐标系，CSS 像素）x/y/width/height 与本体在窗口内的偏移 offsetX/offsetY。
    */
   fitWindow() {
-    const width = this.size + this.margin.l + this.margin.r;
+    const side = this.effectiveSideMargins();
+    const width = this.size + side.l + side.r;
     const height = this.winH + this.margin.t + this.margin.b;
-    // 工作区取本体中心所在那块屏：窗口跨屏时按本体所在屏钳，与「窗口被关在单屏工作区内」一致
-    const area = CONFIG.isWindowClampedToWorkArea
-      ? S.resolveRect(WORK_AREAS, this.pos.x + this.halfW, this.pos.y + this.halfH)
-      : undefined;
+    // 工作区钳制与接缝钳制互斥：两者各按自己的矩形收口，叠加会把本体推到窗口外。
+    const pin = this.seamPinArea(side);
+    const area =
+      !pin && CONFIG.isWindowClampedToWorkArea
+        ? S.resolveRect(WORK_AREAS, this.pos.x + this.halfW, this.pos.y + this.halfH)
+        : undefined;
+    // 钳制用完整面板而不是工作区：宠物本来就能进 macOS 菜单栏条带。
     const fit = S.fitWindowInArea({
       bodyX: this.pos.x,
       bodyY: this.pos.y,
@@ -44,13 +84,80 @@ Object.assign(PetSprite.prototype, {
       bodyWidth: this.size,
       // 纵向是「精灵总高」（含脚底透明垫），不是视频高：偏移上限按精灵算才对得上窗口尺寸
       bodyHeight: this.winH,
-      insetX: this.margin.l,
+      insetX: side.l,
       insetY: this.margin.t,
       reach: this.reachInset(),
       area,
+      // 只在窗口真的会骑缝时才钳（pin），平时保持原行为，避免影响单屏/同缩放多屏的既有手感
+      pin,
     });
+    // 兜底：钳制若会把「角色可见区」推出窗口，就退回原余量且不钳。
+    // 角色完整性优先于「窗口不骑缝」——裁掉半个宠物比抖一下更糟。
+    if (pin && this.roleClippedBy(fit.offsetX, width)) {
+      const plain = S.fitWindowInArea({
+        bodyX: this.pos.x,
+        bodyY: this.pos.y,
+        width: this.size + this.margin.l + this.margin.r,
+        height,
+        bodyWidth: this.size,
+        bodyHeight: this.winH,
+        insetX: this.margin.l,
+        insetY: this.margin.t,
+        reach: this.reachInset(),
+        area,
+      });
+      this.applyWinOffset(plain.offsetX, plain.offsetY);
+      return {
+        x: plain.x,
+        y: plain.y,
+        width: this.size + this.margin.l + this.margin.r,
+        height,
+        offsetX: plain.offsetX,
+        offsetY: plain.offsetY,
+      };
+    }
     this.applyWinOffset(fit.offsetX, fit.offsetY);
     return { x: fit.x, y: fit.y, width, height, offsetX: fit.offsetX, offsetY: fit.offsetY };
+  },
+
+  /**
+   * 这次落位会不会把角色可见区推出窗口（= 宠物被裁）。
+   *
+   * 按命中区而不是本体盒判：本体盒两侧各约 0.31×size 是透明留白，按盒判会把「只裁到透明边」
+   * 误判成「宠物被裁」。
+   * @param offsetX - 本体在窗口内的水平偏移。
+   * @param width - 该次落位用的窗口宽。
+   * @returns 角色左/右缘超出窗口时为 true。
+   */
+  roleClippedBy(offsetX, width) {
+    const roleL = offsetX + this.hitRect.x;
+    const roleR = roleL + this.hitRect.w;
+    return roleL < -0.5 || roleR > width + 0.5;
+  },
+
+  /**
+   * 窗口若会横跨异缩放接缝，就返回本体中心所在屏的完整面板，让 fitWindow 把窗口整块钳进去。
+   *
+   * 收余量只能把抖动带变窄，窗口只要还跨缝就仍在带里，所以必须整块钳进一块屏。
+   * @param side - 本帧生效的左右余量（fitWindow 已算过，避免同一规则算两遍）。
+   * @returns 钳制区域；窗口不跨缝、没有接缝或钳制会裁到角色时返回 undefined（不钳）。
+   */
+  seamPinArea(side) {
+    const seams = CONFIG.scaleSeams;
+    if (!Array.isArray(seams) || seams.length === 0) return undefined;
+    const width = this.size + side.l + side.r;
+    const wantX = this.pos.x - side.l;
+    const straddles = seams.some((sx) => wantX < sx && wantX + width > sx);
+    if (!straddles) return undefined;
+    // 本体中心在哪块屏，窗口就整块待在那块屏的完整面板里（含菜单栏条带，与 AREAS 不同）
+    const center = this.pos.x + this.halfW;
+    const cy = this.pos.y + this.halfH;
+    const panel = S.rectAtPoint(PANELS, center, cy) || S.resolveRect(PANELS, center, cy);
+    if (!panel) return undefined;
+    // 预检：钳进去会不会裁到角色。会裁就不钳——「抖动没了但宠物缺半边」更糟。
+    const x = Math.min(Math.max(wantX, panel.x), Math.max(panel.x, panel.x + panel.width - width));
+    if (this.roleClippedBy(this.pos.x - x, width)) return undefined;
+    return panel;
   },
 
   /** 本体在窗口内的偏移落到 DOM；逐帧调用，值没变就不写样式。 */

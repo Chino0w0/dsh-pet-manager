@@ -1,8 +1,9 @@
 'use strict';
 const { BrowserWindow, desktopCapturer, screen } = require('electron');
+const { activateLinuxBrowser } = require('../linux-activate.js');
 const { decideWindowIgnore } = require('../pointer-target.js');
 /**
- * 渲染端到主进程的 ipc：窗口跟随、飞行状态、碰撞转发、穿透翻转、输入租约与菜单首项（打开软件 / 打开 AI 设置）。
+ * 渲染端到主进程的 ipc：窗口跟随、飞行状态、碰撞转发、穿透翻转、输入租约，以及非桌面形态的「打开网站」。
  *
  * 唯一的窗口状态入口是 windows 模块导出的方法与 state；本模块不自己存任何状态。
  * @module dsh-pet/runtime/electron-helper/main/ipc
@@ -13,11 +14,12 @@ const { decideWindowIgnore } = require('../pointer-target.js');
  *
  * @param deps.ipcMain - Electron ipcMain。
  * @param deps.petWindows - 窗口能力（state 与方法）。
+ * @param deps.managerWindow - 独立模式原生无边框「电脑管家」窗口管理器（可选）。
  * @param deps.shell - Electron shell（打开站点）。
- * @param deps.openTarget - 菜单首项的去向：desktop 唤起桌面应用；其余形态交给默认浏览器打开已鉴权地址。
+ * @param deps.openTarget - 菜单首项的去向：standalone 呼起原生电脑管家窗；web 在打开站点后补一次浏览器激活；desktop 走 revealScheme 唤起桌面宿主。
  * @param deps.petRoute - 宠物路由前缀。
  */
-function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
+function registerIpc({ ipcMain, petWindows, managerWindow, shell, openTarget, petRoute }) {
   // 宠物窗口跟随：renderer 逐帧上报窗口内容区位置/尺寸
   ipcMain.on('pet:set-bounds', (event, bounds) => {
     const win = BrowserWindow.fromWebContents(event.sender);
@@ -31,9 +33,11 @@ function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
     // 跨缩放屏的 DIP↔物理往返有向外取整与原点舍入，读回值永远不等于设定值，去重就永远不生效。
     const rect = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
     const key = rect.x + ',' + rect.y + ',' + rect.width + ',' + rect.height;
+    let boundsChanged = false;
     if (petWindows.state.lastRequestedBounds.get(win.id) !== key) {
       petWindows.state.lastRequestedBounds.set(win.id, key);
       win.setContentBounds(rect, false);
+      boundsChanged = true;
     }
     // 窗口原点到本体原点的距离（左/上）：命中区判定的依据。它不再恒等于余量——窗口被系统钳回
     // 工作区后本体在窗口内的偏移变大，右侧只剩「窗口宽 − 本体宽 − 左偏移」，一并算出并记下。
@@ -43,6 +47,8 @@ function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
     if (Number.isFinite(ml) && Number.isFinite(mt) && Number.isFinite(bodyWidth)) {
       petWindows.state.winMargins.set(win.id, { l: ml, t: mt, r: rect.width - ml - bodyWidth });
     }
+    // Electron 43 在 X11 上每次变更 bounds 都会把窗口输入区重置回整窗，须清签名重刷 ShapeInput
+    petWindows.syncWindowShape?.(win, { bounds: rect, reset: boundsChanged });
     // 碰撞站场的位置必须用包围盒左上角（渲染端显式上报 boxX/boxY）：窗口坐标 = 包围盒 − margin，
     // 直接拿窗口坐标会让跨窗检测整体错位。
     const petId = [...petWindows.state.windows.keys()].find((id) => petWindows.state.windows.get(id) === win);
@@ -77,7 +83,8 @@ function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
     if (!targetId || !Number.isFinite(vx) || !Number.isFinite(vy)) return;
     const targetWin = petWindows.state.windows.get(targetId);
     if (targetWin && !targetWin.isDestroyed()) {
-      targetWin.webContents.send('pet:hit', { vx, vy });
+      // impact：被撞方也要演撞击动画（与飞行方各演各的，冷却独立）
+      targetWin.webContents.send('pet:hit', { vx, vy, impact: payload.impact === true });
     }
   });
 
@@ -109,6 +116,7 @@ function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win || win.isDestroyed()) return;
     petWindows.state.inputBusy.set(win.id, !!busy);
+    petWindows.syncWindowShape?.(win);
   });
 
   ipcMain.on('pet:input-regions', (event, input) => {
@@ -118,6 +126,7 @@ function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
       (r) => r && [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width > 0 && r.height > 0,
     );
     petWindows.state.inputRegions.set(win.id, { dragging: input.dragging === true, rects });
+    petWindows.syncWindowShape?.(win);
   });
 
   // 文本输入框拿到 DOM 焦点不等于窗口拿到键盘焦点：窗口是 showInactive 显示的，从不主动请求焦点，
@@ -130,7 +139,7 @@ function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
     win.webContents.focus();
   });
 
-  // 右键菜单首项（打开软件 / 打开 AI 设置 / 打开网站）：交给系统默认浏览器（等效网页里 Ctrl+点击链接），不建专属窗口——
+  // 菜单首项里的「打开网站」：交给系统默认浏览器（等效网页里 Ctrl+点击链接），不建专属窗口——
   // 宠物窗口是透明小窗，不该承载常规网页浏览。URL 由渲染端从 configUrl 推导。
   const openSite = (url) => {
     // 宿主注入的已鉴权站点 URL（含本进程启动令牌）：DSH 只在 GET / 接受它并换发浏览器 Cookie，
@@ -150,30 +159,48 @@ function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
     });
   };
 
-  // 应用自注册的 dsh:// 协议：已运行时把主窗口提到前台，未运行则直接把应用拉起来。
+  // 应用自注册的协议：已运行时把主窗口提到前台，未运行则直接把应用拉起来。
   // 只有 desktop 形态能发——协议是系统级注册的，dsh web 形态下发它会把桌面版 DSH 拉起来。
-  const focusDesktopApp = () => shell.openExternal('dsh://open');
+  // 协议名由渲染端随 IPC 传来（成品配置的 main.revealScheme）：helper 主进程不读盘、也不裸 HTTP
+  // 拉配置——DSH 的访问闸门只放行带令牌的请求。
+  const focusDesktopApp = (scheme) => {
+    const name = typeof scheme === 'string' && scheme ? scheme : '';
+    if (!name) return Promise.reject(new Error('revealScheme missing'));
+    return shell.openExternal(name + '://open');
+  };
 
-  // 去向由宿主形态决定：desktop 把主窗口叫回前台，比 spawn 宿主 exe 干净；site 则是原行为：
-  // 系统默认浏览器打开站点。
+  // 去向由宿主形态决定：desktop 把主窗口叫回前台；standalone 在同进程按需呼起原生无边框「电脑管家」窗口
+  // （不打开外部浏览器，关闭即销毁释放内存）；其余形态走系统默认浏览器打开站点。
   ipcMain.on('pet:open-site', (event, payload) => {
     const url = payload && typeof payload === 'object' ? String(payload.url || '') : '';
     if (!/^https?:[/][/]/.test(url)) return;
     if (openTarget === 'desktop') {
+      const scheme = payload && typeof payload === 'object' ? payload.scheme : undefined;
       // 协议未注册（绿色版 / 注册表被清）时回落成打开站点，至少不是"点了没反应"
-      focusDesktopApp().catch((error) => {
-        console.error('[dsh-pet-desktop-helper] open dsh:// failed, falling back to site:', error);
+      focusDesktopApp(scheme).catch((error) => {
+        console.error('[dsh-pet-desktop-helper] open reveal protocol failed, falling back to site:', error);
         openSite(url);
       });
       return;
     }
+    if (openTarget === 'standalone' && managerWindow) {
+      if (managerWindow.open(url, 'manager')) return;
+    }
     openSite(url);
+    // 浏览器把新标签建出来之前激活，会被它随后自己的窗口操作盖回去：等一拍再叫前台。
+    // 只对 web 形态做——standalone 打开的是本机设置页，语义不是「回到 DSH 站点」。
+    if (openTarget === 'web') {
+      setTimeout(() => {
+        void activateLinuxBrowser();
+      }, 250);
+    }
   });
 
   // 只叫窗口、不改去向：被别的窗口挡住时把主窗口提到前台。
-  ipcMain.on('pet:focus-host', () => {
+  ipcMain.on('pet:focus-host', (event, payload) => {
     if (openTarget !== 'desktop') return;
-    focusDesktopApp().catch((error) => {
+    const scheme = payload && typeof payload === 'object' ? payload.scheme : undefined;
+    focusDesktopApp(scheme).catch((error) => {
       console.warn('[dsh-pet-desktop-helper] focus host failed:', error && error.message);
     });
   });

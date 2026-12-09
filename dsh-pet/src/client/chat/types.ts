@@ -19,6 +19,8 @@ export interface PanelData {
   readonly busy: boolean;
   readonly loading: boolean;
   readonly error: string;
+  /** 仅在当前宠物的窗口展示，关闭即丢弃；没有语音、记忆与附件操作。 */
+  readonly localReply?: { readonly petId: string; readonly text: string };
   /** 勾选的轮（`ts`），删除按这个集合走。 */
   readonly selected: number[];
   /** 多选模式：默认关闭，勾选框只在开启后出现。 */

@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { flattenPetList, readAllConfig } from '../host/config.ts';
+import { shouldForceXWayland } from '../host/helper/electron.ts';
 import { dshHomeDir } from '../host/helper-process.ts';
 import { apply } from '../host/index.ts';
 import { createFileLogger, setDefaultLogger } from '../host/log-file.ts';
@@ -38,6 +39,12 @@ interface ElectronApp {
   whenReady(): Promise<void>;
   requestSingleInstanceLock(): boolean;
   exit(code?: number): void;
+  commandLine: {
+    appendSwitch(name: string, value?: string): void;
+    hasSwitch(name: string): boolean;
+    getSwitchValue(name: string): string;
+  };
+  relaunch(options?: { args?: string[] }): void;
   on(event: 'web-contents-created', listener: (event: unknown, contents: WebContentsLike) => void): void;
   on(event: 'second-instance', listener: () => void): void;
   on(event: 'will-quit', listener: () => void): void;
@@ -53,6 +60,18 @@ const packageRoot = resolve(here, '..');
 const helperMain = join(packageRoot, 'runtime', 'electron-helper', 'main.js');
 
 const log = (message: string): void => console.log(`[dsh-pet-app] ${message}`);
+
+// 独立包没有宿主替它加开关：Wayland 原生下小窗的置顶、点击穿透、隐藏任务栏都不可用——这些能力在 Linux
+// 全走 X11 EWMH，判据与宿主同一份 shouldForceXWayland。
+//
+// 只能走命令行参数，不能 appendSwitch：Chromium 在 JS 执行前就选好了 ozone 平台，实测 appendSwitch
+// 为时已晚。带参数重启一次即可；重启后读到的值就是 x11，不会循环。
+const ozonePlatform = app.commandLine.getSwitchValue('ozone-platform');
+if (shouldForceXWayland() && ozonePlatform !== 'x11') {
+  log('Wayland 会话：带 --ozone-platform=x11 重新启动');
+  app.relaunch({ args: ['--ozone-platform=x11', ...process.argv.slice(1)] });
+  app.exit(0);
+}
 
 /** 单实例：第二次双击直接退出（共用 userData 的 Chromium profile 会互踢） */
 const locked = app.requestSingleInstanceLock();
@@ -233,8 +252,8 @@ function landingPage(port: number): string {
   <h2>配置文件</h2>
   <p><code>${escapeHtml(String(info.configFile))}</code></p>
   <p>改完配置后从托盘退出、重新打开应用即可生效（本模式没有「重载配置」菜单）。</p>
-  <h2>AI 设置</h2>
-  <p>AI 模型与密钥的配置页需要令牌，请<strong>右键桌宠 →「打开 AI 设置」</strong>，会直接打开已授权的页面。</p>
+  <h2>DSH 桌宠管家</h2>
+  <p>请<strong>右键桌宠 →「电脑管家」</strong>，直接打开原生无边框桌面管理窗口（关闭即释放内存，无需浏览器）。</p>
   <h2>状态</h2>
   <p><a href="/health">/health</a> · <a href="/standalone-ai/">配置页（未授权时读写会返回 403）</a></p>
 </main></body></html>`;

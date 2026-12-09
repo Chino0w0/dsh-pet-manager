@@ -72,10 +72,11 @@ export const es: Record<Key, string> = {
     'Solo afecta a esta mascota. Déjalo vacío para seguir la persona de la entrada: el texto gris del cuadro es exactamente ese contenido. El system que se envía al modelo = este texto + una línea añadida con "tu nombre es <nombre>" + el contexto de la hora actual, así que no repitas aquí el nombre ni la fecha.',
   personaCount: '{n} caracteres',
   balanceEnabled: 'Saldo',
-  balanceEnabledHint: 'Cuando está activado, esta mascota reproduce animaciones de saldo y muestra el globo de saldo.',
+  balanceEnabledHint:
+    'Cuando está activado, esta mascota reproduce la animación de saldo y muestra el globo; el saldo se actualiza en segundo plano por temporizador (30 min por defecto). Al apagarlo deja de actualizarse solo; el clic derecho sigue funcionando.',
   whisperEnabled: 'Susurros',
   whisperEnabledHint:
-    'Cuando está activado, esta mascota genera periódicamente una frase con IA y reproduce la animación de susurro (la persona está en el campo de abajo; vacío sigue la entrada).',
+    'Cuando está activado, esta mascota genera una frase con IA periódicamente y reproduce la animación de susurro (persona = el campo de abajo; 5 min por defecto); al apagarlo también se detiene el hablar dormido.',
   workStatusEnabled: 'Estado de trabajo',
   workStatusEnabledHint:
     'Cuando está activado, esta mascota sigue el estado de trabajo de DSH: pensando / trabajando / esperando confirmación / terminado / error cambian la animación y muestran globos (el pool está en la configuración de nivel superior; solo escucha, no llama al modelo).',
@@ -143,6 +144,12 @@ export const es: Record<Key, string> = {
   notifyWhenFocusedToggle: 'Avisar también con el foco',
   notifyWhenFocusedToggleHint:
     'Muestra avisos y lee el estado del trabajo también cuando esta página está visible y la ventana tiene el foco. Desactivado por defecto: actívalo si no quieres perderte finalizaciones y errores mientras miras la ventana.',
+  nameTooltipToggle: 'Nombre al pasar el cursor',
+  nameTooltipToggleHint:
+    'Muestra el nombre al pasar el cursor por la mascota (sustituye el aviso nativo). Al apagarlo solo queda la mascota: el área de clic, el arrastre y el menú contextual no cambian, y el nombre accesible (aria-label) se conserva. Se aplica al navegador y a la ventana de escritorio.',
+  automationSilentToggle: 'Silenciar tareas programadas',
+  automationSilentToggleHint:
+    'Las rondas iniciadas por tareas programadas quedan totalmente silenciosas: sin estado de trabajo, sin voz ni notificaciones. Tus propios mensajes no se ven afectados. Desactivado por defecto.',
   clickSoundToggle: 'Sonido al hacer clic',
   clickSoundToggleHint:
     'Reproduce el sonido de clic integrado (assets/sound/click-duck.wav, volumen 0.5) al hacer clic en una mascota; los clics repetidos en menos de 100 ms solo suenan una vez, así que varias mascotas nunca se superponen. Desactívalo para silencio total. Se escribe en la configuración del usuario al Guardar.',
@@ -193,12 +200,27 @@ export const es: Record<Key, string> = {
   optimizeQuery: 'Optimización de consultas',
   optimizeQueryHint:
     'Al activarlo, un modelo reescribe tu frase como consulta de búsqueda y adjunta los dos últimos turnos para resolver referencias. Desactivado por defecto: las referencias suelen apuntar a lo que se acaba de decir y esos turnos ya están en el historial.',
+  balanceTitle: 'Saldo',
+  balanceHint: 'Qué proveedor consulta el saldo; por defecto sigue al proveedor de chat actual.',
+  balanceProviderLabel: 'Proveedor del saldo',
+  balanceProviderHint:
+    'Qué proveedor consulta el saldo. Por defecto sigue al proveedor de chat y reutiliza su clave guardada; si eliges uno concreto, usa la clave guardada de ese proveedor. Las opciones salen de los proveedores registrados, así que solo aparecen más con plugins de saldo de terceros.',
+  balanceProviderFollow: 'Seguir el proveedor de chat',
   speechProviderLabel: 'Reconocimiento de voz',
   speechProviderHint:
     'Qué implementación transcribe la grabación. Solo aparecen varias opciones si hay un complemento de entrada de voz instalado; la elección se guarda y un proveedor ausente falla en vez de cambiarse solo.',
   voiceVolumeLabel: 'Volumen',
   voiceVolumeHint:
     'Volumen de reproducción como decimal 0–1: 1 es el volumen máximo (100 %) y 0 silencia. Solo cambia la intensidad y no vuelve a sintetizar el audio, así que ajustarlo no tiene coste extra. Los cuatro tipos de locución comparten este mismo volumen.',
+  menuTitle: 'Menú contextual',
+  menuHint:
+    'Solo el primer nivel: un clic oculta y otro lo vuelve a añadir al final; arrastra el tirador ⠿ para ordenar. Los pools de acciones y las imágenes sueltas no cambian.',
+  menuSummary: '{n} activos',
+  menuShown: 'Mostrados',
+  menuHidden: 'Ocultos',
+  menuReset: 'Restaurar',
+  menuDesktop: 'Escritorio',
+  menuGrip: 'Arrastrar para ordenar',
   environmentTitle: 'Entorno y ubicación',
   environmentHint: 'Qué ciudad se usa para la meteorología. Los cambios se guardan con «Guardar».',
   environmentCityLabel: 'Ciudad',
@@ -207,6 +229,9 @@ export const es: Record<Key, string> = {
   environmentDetect: 'Detectar',
   environmentDetected: 'Rellenado: {city}',
   environmentDetectFailed: 'No se pudo detectar: escribe la ciudad a mano',
+  cardReset: 'Restaurar valores',
+  confirmReset:
+    '¿Restaurar valores? Los campos de esta tarjeta volverán a los valores predeterminados incluidos y se guardarán de inmediato; perderás los cambios de esta tarjeta.',
   physicsTitle: 'Física (sensación al arrastrar y lanzar)',
   physicsHint:
     'Valor predeterminado global, compartido por todas las mascotas (un pet pack puede sobrescribirlo en el archivo de su propio tipo); se escribe en la configuración del usuario al "Guardar" (nunca al instante). En el navegador se aplica al instante; en el escritorio se aplica cuando Guardar recarga las ventanas de mascotas.',
@@ -229,9 +254,15 @@ export const es: Record<Key, string> = {
     'Desactívalo para que un lanzamiento pueda salir por la parte superior de la pantalla (la gravedad sigue tirando de él hacia abajo)',
   physicsPetCollision: 'Colisiones entre mascotas',
   physicsPetCollisionHint: 'Una mascota en vuelo rebota contra las demás conservando el momento (masa ∝ tamaño²)',
+  physicsImpactAnim: 'Animación de impacto',
+  physicsImpactAnimHint:
+    'Al chocar con el borde de la pantalla o de la ventana, o con otra mascota, reproduce una animación aleatoria de animations.impacts (la que se está reproduciendo no se interrumpe)',
   physicsDragSpring: 'Seguimiento con muelle',
   physicsDragSpringHint:
     'Activado (predeterminado): un muelle sobreamortiguado sigue al puntero, la mascota va un poco por detrás y el tacto es suave. Desactivado: seguimiento rígido en tiempo real, la mascota se pega al cursor. No afecta a la fuerza de lanzamiento.',
+  physicsFlightTilt: 'Inclinación en vuelo',
+  physicsFlightTiltHint:
+    'Activado (predeterminado): el cuerpo se inclina hacia la dirección de la velocidad y vuelve a enderezarse al aterrizar o detenerse. Desactivado: el cuerpo siempre queda erguido. Solo cambia la postura, no la trayectoria.',
   physicsHaptic: 'Vibración al chocar',
   physicsHapticHint:
     'Una vibración por impacto (paredes, suelo, techo, otras mascotas). Funciona en Chrome/Edge; no en iOS ni en navegadores WebView como Via. El modo No molestar la bloquea.',

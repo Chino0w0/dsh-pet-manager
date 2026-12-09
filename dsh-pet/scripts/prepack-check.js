@@ -66,6 +66,7 @@ const required = [
   'runtime/electron-helper/main/bridge.js', // 桌面模式与宿主通道（同上）
   'runtime/electron-helper/main/tray.js', // 桌面模式托盘（同上）
   'runtime/electron-helper/main/windows.js', // 桌面模式窗口与两条实时泵（同上）
+  'runtime/electron-helper/main/manager-window.js', // 原生无边框电脑管家窗口管理器（同上）
   'runtime/electron-helper/main/ipc.js', // 桌面模式 ipc 处理器（同上）
   'runtime/electron-helper/main/displays.js', // 桌面模式显示器热更新（同上）
   'runtime/electron-helper/main/user-data.js', // 桌面模式 userData 回退决策（main.js require，缺了会启动即崩）
@@ -77,6 +78,7 @@ const required = [
   'runtime/electron-helper/tray-platform.js', // 桌面模式托盘平台差异判定（main.js require，缺了会启动即崩）
   'runtime/electron-helper/desktop-geometry.js', // 活动边界与菜单工作区分离
   'runtime/electron-helper/preload.js', // 桌面模式 preload 桥
+  'runtime/electron-helper/manager-preload.js', // 原生电脑管家窗口 preload 桥
   'runtime/electron-helper/renderer.js', // 桌面模式渲染端（宠物本体）
   'runtime/electron-helper/sprite/bubble.js', // 桌面模式气泡与提示渲染（sprite.js 的原型扩展，须在其后加载）
   'runtime/electron-helper/sprite/menu.js', // 桌面模式右键菜单（sprite.js 的原型扩展，须在其后加载）

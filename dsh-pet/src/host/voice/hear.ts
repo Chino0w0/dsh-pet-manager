@@ -84,7 +84,7 @@ async function withDeadline<T>(
 ): Promise<DeadlineResult<T>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  timer.unref();
+  // 请求正在等待此超时；不能在无其他活动句柄时静默丢弃承诺。
   const onAbort = (): void => controller.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
   let onDeadline: (() => void) | undefined;

@@ -259,11 +259,11 @@ export async function sendMessage(
   petId: string,
   text: string,
   attachment?: ChatAttachment,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true; ephemeralText?: string } | { ok: false; message: string }> {
   // surface=any：对话窗口不看渲染结果，隐藏（display: none）的宠物也应当能对话
   const url = ROUTE_PATH + '/chat?pet=' + encodeURIComponent(petId) + '&surface=any';
   const result = await sendChat(url, text, attachment);
-  return result.ok ? { ok: true } : { ok: false, message: result.message ?? result.reason };
+  return result.ok ? result : { ok: false, message: result.message ?? result.reason };
 }
 
 /** 把删除响应收窄成回执；`ts` 为空 = 清空整只。 */

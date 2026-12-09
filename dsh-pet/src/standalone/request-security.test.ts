@@ -169,7 +169,14 @@ test('only minimal health, settings shell and known media GET are public; public
     );
     assert.equal(security.authorize(request({}, path, 'POST'), response() as unknown as ServerResponse), false, path);
   }
-  for (const path of ['/standalone-ai/settings', '/dsh-pet-7340/whisper', '/dsh-pet-7340/chat', '/shutdown']) {
+  for (const path of [
+    '/standalone-ai/settings',
+    '/dsh-pet-7340/whisper',
+    '/dsh-pet-7340/chat',
+    '/dsh-pet-7340/manager/space',
+    '/dsh-pet-7340/manager/cleaner/hotspots',
+    '/shutdown',
+  ]) {
     assert.equal(security.authorize(request({}, path), response() as unknown as ServerResponse), false, path);
   }
   for (const path of ['/dsh-pet-7340/config', '/dsh-pet-7340/state']) {

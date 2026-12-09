@@ -71,10 +71,11 @@ export const fr: Record<Key, string> = {
     "Ne concerne que ce compagnon. Laissez vide pour suivre le persona de l'entrée — le texte grisé dans le champ est exactement celui-ci. Le system réellement envoyé au modèle = ce texte + la ligne « votre nom est <nom> » ajoutée automatiquement + le contexte temporel courant ; ne répétez donc ni le nom ni la date ici.",
   personaCount: '{n} caractères',
   balanceEnabled: 'Fonction solde',
-  balanceEnabledHint: "Une fois activée, ce compagnon joue l'animation de solde et affiche la bulle de solde.",
+  balanceEnabledHint:
+    "Une fois activée, ce compagnon joue l'animation de solde et affiche la bulle ; le solde est rafraîchi en arrière-plan par minuterie (30 min par défaut). Désactivé = plus de rafraîchissement auto ; le clic droit reste disponible.",
   whisperEnabled: 'Murmures',
   whisperEnabledHint:
-    "Une fois activé, ce compagnon génère périodiquement une phrase via l'IA et joue l'animation de murmure (persona = le champ ci-dessous ; vide = celui de l'entrée).",
+    "Une fois activé, ce compagnon génère une phrase via l'IA à intervalle régulier et joue l'animation de murmure (persona = le champ ci-dessous ; 5 min par défaut) ; désactivé = plus de somniloquie non plus, le clic droit reste disponible.",
   workStatusEnabled: "Suivi de l'état de travail",
   workStatusEnabledHint:
     "Une fois activé, ce compagnon suit l'état de travail de DSH : réflexion / travail / attente de confirmation / terminé / erreur déclenchent l'animation correspondante et une bulle (le pool se trouve au niveau supérieur de la configuration ; écoute seule, aucun appel au modèle).",
@@ -141,6 +142,12 @@ export const fr: Record<Key, string> = {
   notifyWhenFocusedToggle: 'Notifier aussi au premier plan',
   notifyWhenFocusedToggleHint:
     "Affiche les notifications et lit les lignes d'état du travail même lorsque cette page est visible et que la fenêtre a le focus. Désactivé par défaut — activez-le pour ne pas manquer les fins et les échecs pendant que vous regardez la fenêtre.",
+  nameTooltipToggle: 'Nom au survol',
+  nameTooltipToggleHint:
+    "Affiche le nom au survol du compagnon (remplace l'info-bulle native). Désactivé = seulement le compagnon : zone de clic, glisser et menu contextuel inchangés, et le nom accessible (aria-label) est conservé. Vaut pour le navigateur et la fenêtre de bureau.",
+  automationSilentToggle: 'Tâches planifiées en silence',
+  automationSilentToggleHint:
+    'Les tours lancés par une tâche planifiée restent totalement silencieux : aucun état de travail, aucune voix, aucune notification. Vos propres messages ne sont pas concernés. Désactivé par défaut.',
   clickSoundToggle: 'Son au clic',
   clickSoundToggleHint:
     "Joue le son intégré (assets/sound/click-duck.wav, volume 0,5) quand on clique sur un compagnon ; les clics répétés en moins de 100 ms ne sonnent qu'une fois, donc plusieurs compagnons ne se superposent jamais. Désactivez-le pour un silence total. Écrit dans la configuration utilisateur avec « Enregistrer ».",
@@ -191,12 +198,27 @@ export const fr: Record<Key, string> = {
   optimizeQuery: 'Optimisation des requêtes',
   optimizeQueryHint:
     'Activé, un modèle réécrit votre phrase en requête de recherche et joint les deux derniers tours pour résoudre les références. Désactivé par défaut : les références visent en général ce qui vient d’être dit, déjà présent dans l’historique.',
+  balanceTitle: 'Solde',
+  balanceHint: 'Quel fournisseur interroge le solde ; suit par défaut le fournisseur de discussion.',
+  balanceProviderLabel: 'Fournisseur du solde',
+  balanceProviderHint:
+    'Quel fournisseur interroge le solde. Par défaut, il suit le fournisseur de discussion et réutilise sa clé enregistrée ; en choisir un précis utilise la clé enregistrée pour celui-ci. Les options viennent des fournisseurs enregistrés : il en apparaît davantage avec des greffons de solde tiers.',
+  balanceProviderFollow: 'Suivre le fournisseur de discussion',
   speechProviderLabel: 'Reconnaissance vocale',
   speechProviderHint:
     "Quelle implémentation transcrit l'enregistrement. Plusieurs options n'apparaissent qu'avec un plugin de saisie vocale installé ; le choix est enregistré et un fournisseur absent échoue au lieu de basculer.",
   voiceVolumeLabel: 'Volume',
   voiceVolumeHint:
     'Volume de lecture en décimal 0–1 : 1 correspond au volume maximal (100 %), 0 coupe le son. Seule l’intensité change et l’audio n’est pas resynthétisé, donc le régler ne coûte rien de plus. Les quatre types de parole partagent ce même volume.',
+  menuTitle: 'Menu contextuel',
+  menuHint:
+    "Premier niveau uniquement : un clic masque, un autre le remet à la fin ; faites glisser la poignée ⠿ pour réordonner. Les pools d'actions et les images ne changent pas.",
+  menuSummary: '{n} affichés',
+  menuShown: 'Affichés',
+  menuHidden: 'Masqués',
+  menuReset: 'Rétablir',
+  menuDesktop: 'Bureau',
+  menuGrip: 'Glisser pour réordonner',
   environmentTitle: 'Environnement et localisation',
   environmentHint: 'Quelle ville sert à la météo. Les modifications sont écrites avec « Enregistrer ».',
   environmentCityLabel: 'Ville',
@@ -205,6 +227,9 @@ export const fr: Record<Key, string> = {
   environmentDetect: 'Détecter',
   environmentDetected: 'Rempli : {city}',
   environmentDetectFailed: 'Échec de la détection — saisissez la ville manuellement',
+  cardReset: 'Rétablir les valeurs',
+  confirmReset:
+    'Rétablir les valeurs ? Les champs de cette carte reviendront aux valeurs par défaut intégrées et seront enregistrés immédiatement ; vos modifications sur cette carte seront perdues.',
   physicsTitle: 'Physique (ressenti du glisser-lancer)',
   physicsHint:
     "Valeurs par défaut globales, partagées par tous les compagnons (un pet pack peut les remplacer dans son propre fichier de type) ; écrites dans la configuration utilisateur lors de l'enregistrement (jamais immédiatement). Appliquées immédiatement dans le navigateur ; sur le bureau, après que l'enregistrement a rechargé les fenêtres des compagnons.",
@@ -228,9 +253,15 @@ export const fr: Record<Key, string> = {
   physicsPetCollision: 'Collisions entre compagnons',
   physicsPetCollisionHint:
     'Un compagnon en vol rebondit sur les autres en conservant la quantité de mouvement (masse ∝ taille²)',
+  physicsImpactAnim: "Animation d'impact",
+  physicsImpactAnimHint:
+    "Au choc contre le bord de l'écran ou de la fenêtre, ou contre un autre pet, joue une animation aléatoire d'animations.impacts (celle en cours n'est jamais interrompue)",
   physicsDragSpring: 'Suivi à ressort',
   physicsDragSpringHint:
     "Activé (par défaut) : un ressort sur-amorti suit le pointeur, le compagnon accuse un léger retard et le rendu est souple. Désactivé : suivi rigide en temps réel, le compagnon colle au curseur. La force de lancer n'est pas modifiée.",
+  physicsFlightTilt: 'Inclinaison en vol',
+  physicsFlightTiltHint:
+    "Activé (par défaut) : le corps s'incline dans la direction de la vitesse et se redresse à l'atterrissage ou à l'arrêt. Désactivé : le corps reste toujours droit. Seule la posture change, pas la trajectoire.",
   physicsHaptic: 'Vibration aux collisions',
   physicsHapticHint:
     'Une vibration par impact (murs, sol, plafond, autres compagnons). Fonctionne dans Chrome/Edge ; pas sur iOS ni dans les coques WebView comme Via. Le mode Ne pas déranger la bloque.',

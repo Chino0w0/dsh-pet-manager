@@ -7,8 +7,8 @@
  */
 'use strict';
 
-// 菜单首项文案随宿主形态变：桌面应用唤起主窗口，独立模式打开本机 AI 设置页，web 宿主打开站点。
-const OPEN_LABEL = { desktop: '打开软件', standalone: '打开 AI 设置', web: '打开网站' };
+// 菜单首项文案随宿主形态变：桌面应用唤起主窗口，独立模式直接呼起原生「电脑管家」桌面窗，web 宿主打开站点。
+const OPEN_LABEL = { desktop: '打开软件', standalone: '电脑管家', web: '打开网站' };
 
 /** 睡觉拒绝台词的气泡时长（ms）：比默认 10s 略短，它只是「被打扰了」的一句回绝。 */
 const SLEEP_REFUSE_BUBBLE_MS = 8000;
@@ -16,13 +16,29 @@ const SLEEP_REFUSE_BUBBLE_MS = 8000;
 Object.assign(PetSprite.prototype, {
   onContextMenu(e) {
     const d = this.dragState;
-    if (d.active || d.dragging || this.justDragged || this.menuOpen) return;
+    if (d.active || d.dragging || this.justDragged || this.menuOpen || this.menuPending) return;
     e.preventDefault();
+    // 打开菜单要等余额服务商目录：坐标必须在事件对象还有效时取出，连按右键也不叠开第二个。
+    this.menuPending = true;
+    void this.openContextMenu(e.clientX, e.clientY)
+      .catch((err) => {
+        console.warn('[dsh-pet] 打开右键菜单异常', err);
+      })
+      .finally(() => {
+        this.menuPending = false;
+      });
+  },
+
+  /** 打开右键菜单：先取余额服务商目录（「查询列表」子菜单用），再按默认结构挂载。 */
+  async openContextMenu(clientX, clientY) {
     this.stopThrow(); // 菜单弹出前停住飞行中的宠物
     this.stopMove(); // 菜单悬停期间宠物不漫游
     // 桌面专属工具根项 + 共享菜单树（动作 → 分类 → 具体动画）。碎碎念/对话无条件显示：手动触发
     // 不受 whisperEnabled 限制（该字段只影响自动轮询）。首项文案与去向随宿主形态变，见 OPEN_LABEL。
-    // 顺序：打开软件 / 余额 / 待办 / 碎碎念 / 对话 / 配图 / 睡觉 → 动作树 → 显示位置 / 重载配置 / 回到初始位置。
+    // 顺序：打开软件 / 余额 / 查询列表 / 待办 / 碎碎念 / 对话 / 配图 / 睡觉 → 动作树 → 显示位置 / 重载配置 / 回到初始位置。
+    const providers = await S.fetchBalanceProviders(BASE + '/balance/providers');
+    if (this.menuOpen) return; // 等目录期间已被打开（理论上进不来，防一手）
+    const balanceList = providers ? S.balanceProvidersBranch(providers) : null;
     const tools = [
       {
         label: OPEN_LABEL[OPEN_TARGET],
@@ -30,13 +46,15 @@ Object.assign(PetSprite.prototype, {
         hint: OPEN_SHORTCUT_HINT,
       },
       // 「查看余额」无条件显示：关了 balanceEnabled 的宠物也能点，手动请求不受开关限制，点了一定给答复。
-      { label: '查看余额', action: 'show-balance' },
+      { label: S.MENU_LABELS['show-balance'], action: 'show-balance' },
+      // 「查询列表」：两端的服务商目录同源；拿不到目录时整项不出现，不弹空子菜单。
+      ...(balanceList ? [balanceList] : []),
       // 「查询天气」与余额同一类：宿主强制刷新并写 sections.env，气泡由 /state 驱动。
-      { label: '查询天气', action: 'show-environment' },
+      { label: S.MENU_LABELS['show-environment'], action: 'show-environment' },
       // 「待办事项」是待办面板的唯一入口（单击宠物不再弹面板），排在余额之后。
-      { label: '待办事项', action: 'todo', hint: S.TODO_HOTKEY_HINT },
-      { label: '碎碎念', action: 'whisper' },
-      { label: '对话', action: 'chat', hint: S.CHAT_HOTKEY_HINT },
+      { label: S.MENU_LABELS.todo, action: 'todo', hint: S.TODO_HOTKEY_HINT },
+      { label: S.MENU_LABELS.whisper, action: 'whisper' },
+      { label: S.MENU_LABELS.chat, action: 'chat', hint: S.CHAT_HOTKEY_HINT },
     ];
     // 「配图」：与浏览器端同一份分支（纳入对话的配图 / 其他），点一张就用它说一句；没有可用图时
     // 返回 null，整项不出现。数据来自拍平层吹入的条目级字段（this.pet.memes / chatImageEnabled /
@@ -58,13 +76,17 @@ Object.assign(PetSprite.prototype, {
       // DSH_PET_PETS 一次性建的，就地增删既改不了磁盘配置也改不了窗口数量。
       S.displayMenuBranch(),
       // 重载配置：请宿主重启桌面 Helper，全部窗口按最新配置重建。维护动作，排在回到初始位置之前。
-      { label: '重载配置', action: 'reload' },
-      { label: '回到初始位置', action: 'home' },
+      { label: S.MENU_LABELS.reload, action: 'reload' },
+      { label: S.MENU_LABELS.home, action: 'home' },
     ];
     // 第三方菜单项统一收在「更多」下：label 唯一的直接平铺，label 重名的按 owner 分子菜单。
     // 放在最后——「更多」不插在工具项与动作之间。
     const more = S.buildMoreBranch(this.menuItems);
-    const tree = tools.concat(S.buildMenuTree(this.animations), tail, more ? [more] : []);
+    // 条目级 menu 决定一级显示哪些项、什么顺序；没配（或空数组）时原样返回，默认菜单不变。
+    const tree = S.applyMenuConfig(
+      tools.concat(S.buildMenuTree(this.animations), tail, more ? [more] : []),
+      this.pet.menu,
+    );
     if (!tree.length) return;
     this.menuOpen = true;
     this.setInteractive(true); // 菜单是窗口内 DOM：悬停期间整窗保持可交互，关闭后恢复命中区穿透
@@ -72,8 +94,8 @@ Object.assign(PetSprite.prototype, {
     window.__dshPetDebug.menuOpen = true;
     const m = S.mountContextMenu({
       tree,
-      x: e.clientX,
-      y: e.clientY,
+      x: clientX,
+      y: clientY,
       // 只允许在「窗口 ∩ 工作区」内显示：宠物贴边时外扩余量伸出屏幕，菜单走进那里会被 OS 裁掉
       clamp: this.visibleClampRect(),
       onAction: (leaf) => this.onMenuAction(leaf),
@@ -112,11 +134,19 @@ Object.assign(PetSprite.prototype, {
       return;
     }
     if (leaf.action === 'open-site') {
-      if (window.petBridge) window.petBridge.openDshSite(ORIGIN); // 系统默认浏览器打开（等效 Ctrl+点击链接）
+      // 桌面形态叫回宿主主窗口（经协议，协议名来自配置）；其余形态交给系统默认浏览器打开已鉴权地址。
+      if (S.chooseOpenAction(OPEN_TARGET) === 'reveal') {
+        if (window.petBridge) window.petBridge.focusDshHost(config.revealScheme);
+      } else if (window.petBridge) window.petBridge.openDshSite(ORIGIN);
       return;
     }
     if (leaf.action === 'show-balance') {
       this.showBalanceFromMenu(); // 立即拉余额并展示（无需等 1s 触发轮询，展示路径与周期触发一致）
+      return;
+    }
+    if (leaf.action === 'show-balance-provider') {
+      // 「查询列表」点的那一家：只覆盖本次刷新用的服务商，不写配置；未注册时余额叶子回 unsupported。
+      this.showBalanceFromMenu(leaf.provider);
       return;
     }
     if (leaf.action === 'show-environment') {
@@ -186,10 +216,12 @@ Object.assign(PetSprite.prototype, {
   // 挂着的长轮询那一拍立刻返回并展示（同一展示路径）。数据只有一个出口（S），菜单只负责让它刷新。
   // 不做 balanceEnabled 门控：手动请求不受开关限制，关了余额的宠物被点一次也该看到数据。
   // 带 pet：这次只让被点的那只弹（宿主写进叶子的归属）；surface=desktop = 本窗口就是桌面端。
-  showBalanceFromMenu() {
-    S.postAction(BALANCE_URL + '?pet=' + encodeURIComponent(this.pet.id) + '&surface=desktop')
+  // provider 给了就用那一家查（「查询列表」的子项），只覆盖本次刷新；缺省按配置 → 跟随当前对话服务商。
+  showBalanceFromMenu(provider) {
+    const pick = provider ? '&provider=' + encodeURIComponent(provider) : '';
+    S.postAction(BALANCE_URL + '?pet=' + encodeURIComponent(this.pet.id) + '&surface=desktop' + pick)
       .then((ok) => {
-        if (!ok) console.warn('[dsh-pet] 菜单查看余额：刷新动作未成功');
+        if (!ok) console.warn('[dsh-pet] 菜单查看余额：刷新动作未成功' + (provider ? ' provider=' + provider : ''));
       })
       .catch((e) => {
         console.error('[dsh-pet] 菜单查看余额异常', e);
@@ -301,8 +333,10 @@ Object.assign(PetSprite.prototype, {
       petId: this.pet.id,
       baseUrl: BASE + '/chat',
       surface: 'desktop',
-      x: Math.max(4, this.hit.getBoundingClientRect().right + 6),
-      y: Math.max(4, this.hit.getBoundingClientRect().top + 6),
+      getAnchor: () => {
+        const hit = this.hit.getBoundingClientRect();
+        return { x: Math.max(4, hit.right + 6), y: Math.max(4, hit.top + 6) };
+      },
       // 拖拽落到宠物身上时直接带着图开弹窗
       ...(image ? { initialImage: image } : {}),
       // 截图快捷键：截到的帧是 base64，没有 File
@@ -310,7 +344,8 @@ Object.assign(PetSprite.prototype, {
       // 截屏：主进程取宠物所在屏的一帧（JPEG base64），形状与浏览器侧一致
       capture: () => this.captureEncoded(),
       // 弹窗同菜单：只允许在「窗口 ∩ 工作区」内显示，贴边时不被屏幕裁掉
-      clamp: this.visibleClampRect(),
+      clamp: () => this.visibleClampRect(),
+      onPlace: () => this.syncInputRegions(),
       onSent: () => {
         // 发送成功：回复已写进 S → 版本号变 → 挂着的长轮询立刻返回并弹气泡
         console.info('[dsh-pet] 对话已发送 pet=' + this.pet.id);

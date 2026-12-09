@@ -6,7 +6,7 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorPixel, fitWindowInArea } from './motion.ts';
+import { anchorPixel, fitWindowInArea, windowFitKey } from './motion.ts';
 
 /** 实测窗口尺寸：左右余量 0.5×size，上余量取气泡/待办面板高度的最大值。 */
 const WINDOW = { width: 880, height: 782 };
@@ -122,5 +122,69 @@ describe('fitWindowInArea —— 与角落定位拼起来的端到端落点', ()
     const fit = fitOf(body.x, body.y, { area: AREA });
     assert.equal(fit.x + fit.offsetX, 1456, '右：1920 − 440 − 24 = 1456');
     assert.equal(fit.y + fit.offsetY, 782.5, '底：1040 − 247.5 − 10 = 782.5');
+  });
+});
+
+describe('fitWindowInArea —— pin（窗口不许跨异缩放接缝）', () => {
+  /** 左屏 1710 宽、右屏接在 1710；两块缩放不同（2× / 1×），接缝 x=1710。 */
+  const LEFT = { x: 0, y: 0, width: 1710, height: 1112 };
+  const RIGHT = { x: 1710, y: 0, width: 2560, height: 1440 };
+
+  test('窗口本来会骑缝：pin 后整块落进所在屏，本体靠偏移补偿 → 窗口不再跨缝', () => {
+    // 本体左缘 1439（中心 1659，在左屏），按原余量窗口会是 1219..2099，跨过 1710
+    const bodyX = 1439;
+    const unpinned = fitOf(bodyX, 300);
+    assert.ok(unpinned.x < 1710 && unpinned.x + WINDOW.width > 1710, '不 pin 时窗口确实骑缝');
+
+    const fit = fitOf(bodyX, 300, { pin: LEFT });
+    assert.ok(fit.x >= LEFT.x, '窗口左缘不越过屏左缘');
+    assert.ok(fit.x + WINDOW.width <= LEFT.x + LEFT.width, '窗口右缘不越过接缝 → 不再跨屏');
+    assert.equal(fit.x + fit.offsetX, bodyX, '本体落点不受 pin 影响');
+  });
+
+  test('pin 到右屏：窗口整块在右屏内，本体仍贴在缝右侧', () => {
+    const bodyX = 1710;
+    const fit = fitOf(bodyX, 300, { pin: RIGHT });
+    assert.ok(fit.x >= RIGHT.x, '窗口左缘不越过接缝');
+    assert.ok(fit.x + WINDOW.width <= RIGHT.x + RIGHT.width, '窗口右缘不越过屏右缘');
+    assert.equal(fit.x + fit.offsetX, bodyX);
+  });
+
+  test('窗口本来就不跨缝：pin 不给也不影响（缺省 undefined = 原行为）', () => {
+    const fit = fitOf(200, 300, { pin: undefined });
+    assert.deepEqual(fit, fitOf(200, 300));
+  });
+
+  test('pin 与 area 同时给：以 pin 为准（窗口整块落屏内优先于工作区钳制）', () => {
+    const bodyX = 1439;
+    const pinOnly = fitOf(bodyX, 300, { pin: LEFT });
+    const both = fitOf(bodyX, 300, { pin: LEFT, area: AREA });
+    assert.deepEqual(both, pinOnly, 'pin 已保证窗口在屏内，area 不再二次钳制');
+  });
+
+  test('本体可贴到接缝：pin 后偏移正好等于本体到窗口左缘的距离', () => {
+    const bodyX = 1710 - BODY.width; // 本体右缘贴着接缝
+    const fit = fitOf(bodyX, 300, { pin: LEFT });
+    assert.equal(fit.x + fit.offsetX, bodyX, '本体右缘 = 1710，正好贴缝');
+    assert.ok(fit.x + WINDOW.width <= 1710, '窗口仍不跨缝');
+  });
+});
+
+describe('windowFitKey —— 落位去重键（issue #403 自激回路）', () => {
+  const FIT = { x: 100, y: 200, width: 924, height: 743, offsetX: 231, offsetY: 294 };
+
+  test('落位完全相同 → 键相同（窗口不必再搬）', () => {
+    assert.equal(windowFitKey({ ...FIT }), windowFitKey({ ...FIT }));
+  });
+
+  test('只有本体偏移变化（窗口被钳住、本体在窗口内移动）→ 键必须不同', () => {
+    assert.notEqual(windowFitKey(FIT), windowFitKey({ ...FIT, offsetX: FIT.offsetX + 1 }), 'offsetX 变化必须换键');
+    assert.notEqual(windowFitKey(FIT), windowFitKey({ ...FIT, offsetY: FIT.offsetY + 1 }), 'offsetY 变化必须换键');
+  });
+
+  test('窗口位置或尺寸变化 → 键必须不同', () => {
+    for (const patch of [{ x: FIT.x + 1 }, { y: FIT.y + 1 }, { width: FIT.width + 1 }, { height: FIT.height + 1 }]) {
+      assert.notEqual(windowFitKey(FIT), windowFitKey({ ...FIT, ...patch }), JSON.stringify(patch));
+    }
   });
 });
